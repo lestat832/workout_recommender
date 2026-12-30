@@ -175,13 +175,7 @@ fun ColumnScope.StrengthSessionContent(state: WorkoutUiState, actions: SessionAc
         }
         items(state.exercises.filter { it.id != active.id }, key = { it.id }) { ex -> OtherExercise(ex) { actions.open(ex.id) } }
     }
-    state.message?.let {
-        Text(
-            it,
-            Modifier.fillMaxWidth().background(NightRaised).padding(horizontal = 20.dp, vertical = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            style = MaterialTheme.typography.bodyMedium
-        )
-    }
+    MessageStrip(state.message)
     if (current < 0) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Sideways the question above needs this room.
@@ -196,6 +190,17 @@ fun ColumnScope.StrengthSessionContent(state: WorkoutUiState, actions: SessionAc
             )
         }
     }
+}
+
+/** A one-off note such as a failed save. Every state of the strength screen has one. */
+@Composable
+fun MessageStrip(message: String?) {
+    if (message == null) return
+    Text(
+        message,
+        Modifier.fillMaxWidth().background(NightRaised).padding(horizontal = 20.dp, vertical = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodyMedium
+    )
 }
 
 @Composable

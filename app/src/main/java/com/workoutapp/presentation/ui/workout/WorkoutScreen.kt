@@ -86,7 +86,7 @@ fun WorkoutScreen(
             nextTitle = "Next: ${resting.exercise.name}, ${setLabelOfTotal(uiState, resting, nextIndex).lowercase()}",
             nextTarget = setText(resting, resting.sets[nextIndex]),
             startLabel = "Start ${setLabel(uiState, resting, nextIndex).lowercase()}",
-            onAdjust = viewModel::adjustRest, onDone = viewModel::endRest
+            message = uiState.message, onAdjust = viewModel::adjustRest, onDone = viewModel::endRest
         )
     } else {
         BackHandler(onBack = leave)
@@ -112,12 +112,14 @@ fun WorkoutScreen(
                 }
             }
         ) {
-            when {
-                uiState.isLoading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-                uiState.error != null -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
-                    Text(uiState.message ?: uiState.error.orEmpty(), textAlign = TextAlign.Center)
+            if (uiState.isLoading || uiState.error != null || resting == null) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), Alignment.Center) {
+                    if (uiState.isLoading) CircularProgressIndicator()
+                    else uiState.error?.let { Text(it, textAlign = TextAlign.Center) }
                 }
-                else -> StrengthSessionContent(uiState, SessionActions(
+                MessageStrip(uiState.message)
+            } else {
+                StrengthSessionContent(uiState, SessionActions(
                     update = viewModel::updateSet, finish = viewModel::finishSet, fix = viewModel::fixSet, doneFixing = viewModel::doneFixing,
                     removeSet = viewModel::removeSet, addSet = viewModel::addSet,
                     swap = { id ->

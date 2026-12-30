@@ -35,7 +35,10 @@ import com.workoutapp.presentation.ui.theme.*
 import kotlinx.coroutines.delay
 
 @Composable
-fun RestScreen(rest: RestTimer, nextTitle: String, nextTarget: String, startLabel: String, onAdjust: (Long) -> Unit, onDone: () -> Unit) {
+fun RestScreen(
+    rest: RestTimer, nextTitle: String, nextTarget: String, startLabel: String, message: String?,
+    onAdjust: (Long) -> Unit, onDone: () -> Unit
+) {
     val context = LocalContext.current
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var buzzed by rememberSaveable(rest.endsAt) { mutableStateOf(false) }
@@ -71,6 +74,7 @@ fun RestScreen(rest: RestTimer, nextTitle: String, nextTarget: String, startLabe
                 }
             }
         }
+        MessageStrip(message)
         Column(Modifier.padding(horizontal = 20.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 // At zero there is nothing left to take off, and restarting the timer would vibrate again.

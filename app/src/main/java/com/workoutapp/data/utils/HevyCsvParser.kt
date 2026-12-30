@@ -27,104 +27,101 @@ data class HevySetData(
     val rpe: Float?
 )
 
+/** The file is not a Hevy export, or part of it cannot be read. The message is shown to the user. */
+class HevyFormatException(message: String) : Exception(message)
+
 object HevyCsvParser {
+    private const val LB_PER_KG = 2.2046226f
+    private val REQUIRED = listOf("title", "start_time", "end_time", "exercise_title", "set_index", "reps")
 
-    private val dateFormat = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US)
-
+    /** Refuses the whole file rather than dropping a row, so no set goes missing unnoticed. */
     fun parseCsvContent(csvContent: String): List<HevyWorkoutData> {
-        val lines = csvContent.lines()
-            .drop(1)
-            .filter { it.isNotBlank() }
-
-        // Group rows by session (keyed on start_time)
-        val sessionRows = mutableMapOf<String, MutableList<List<String>>>()
-
-        for (line in lines) {
-            val fields = parseCsvLine(line)
-            if (fields.size < 11) continue
-            val startTime = fields[1].trim('"')
-            sessionRows.getOrPut(startTime) { mutableListOf() }.add(fields)
+        val records = splitRecords(csvContent.removePrefix("\uFEFF"))
+        val columns = records.firstOrNull().orEmpty().mapIndexed { index, name -> name.trim() to index }.toMap()
+        val weightColumn = columns["weight_lbs"] ?: columns["weight_kg"]
+        if (weightColumn == null || REQUIRED.any { it !in columns }) {
+            throw HevyFormatException("This doesn't look like a Hevy export.")
         }
-
-        return sessionRows.mapNotNull { (_, rows) ->
-            parseSession(rows)
-        }.sortedByDescending { it.startTime }
+        val toPounds = if ("weight_lbs" in columns) 1f else LB_PER_KG
+        val rows = records.drop(1).mapIndexed { index, fields ->
+            if (fields.size != records.first().size) unreadable(index)
+            Row(index, fields, columns)
+        }
+        // SimpleDateFormat is not thread safe, so each call gets its own. It stays lenient because a
+        // workout abroad can carry a time that the clock change skips in this phone's zone.
+        val dates = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US)
+        return rows.groupBy { it.text("start_time") }
+            .map { (_, session) -> parseSession(session, dates, weightColumn, toPounds) }
+            .sortedByDescending { it.startTime }
     }
 
-    private fun parseSession(rows: List<List<String>>): HevyWorkoutData? {
-        val first = rows.firstOrNull() ?: return null
+    private class Row(val index: Int, val fields: List<String>, val columns: Map<String, Int>) {
+        fun text(column: String) = columns[column]?.let { fields[it].trim() }.orEmpty()
+        fun <T> number(value: String, parse: (String) -> T?): T? =
+            if (value.isEmpty()) null else parse(value) ?: unreadable(index)
+    }
 
-        val title = first[0].trim('"')
-        val startTime = parseDateSafe(first[1].trim('"')) ?: return null
-        val endTime = parseDateSafe(first[2].trim('"')) ?: startTime
-        val durationMin = ((endTime.time - startTime.time) / 60000).toInt()
-            .coerceIn(0, 300) // cap at 5 hours to filter outliers
+    private fun parseSession(rows: List<Row>, dates: SimpleDateFormat, weightColumn: Int, toPounds: Float): HevyWorkoutData {
+        fun date(row: Row, column: String): Date =
+            runCatching { dates.parse(row.text(column)) }.getOrNull() ?: unreadable(row.index)
 
-        val exerciseMap = linkedMapOf<String, MutableList<HevySetData>>()
-
-        for (fields in rows) {
-            val exerciseName = fields[4].trim('"')
-            if (exerciseName.isBlank()) continue
-
-            val setIndex = fields[7].trim('"').toIntOrNull() ?: 0
-            val setType = fields[8].trim('"')
-            val weightLbs = fields[9].trim('"').toFloatOrNull() ?: 0f
-            val reps = fields[10].trim('"').toIntOrNull() ?: 0
-            val distanceMiles = if (fields.size > 11) fields[11].trim('"').toFloatOrNull() else null
-            val durationSecs = if (fields.size > 12) fields[12].trim('"').toIntOrNull() else null
-            val rpe = if (fields.size > 13) fields[13].trim('"').toFloatOrNull() else null
-
-            exerciseMap.getOrPut(exerciseName) { mutableListOf() }.add(
-                HevySetData(
-                    setIndex = setIndex,
-                    setType = setType,
-                    weightLbs = weightLbs,
-                    reps = reps,
-                    distanceMiles = distanceMiles,
-                    durationSeconds = durationSecs,
-                    rpe = rpe
-                )
+        val start = date(rows.first(), "start_time")
+        val end = date(rows.first(), "end_time")
+        val exercises = linkedMapOf<String, MutableList<HevySetData>>()
+        for (row in rows) {
+            val name = row.text("exercise_title").ifEmpty { unreadable(row.index) }
+            exercises.getOrPut(name) { mutableListOf() } += HevySetData(
+                setIndex = row.number(row.text("set_index"), String::toIntOrNull) ?: 0,
+                setType = row.text("set_type"),
+                weightLbs = (row.number(row.fields[weightColumn].trim(), { it.toFiniteFloat() }) ?: 0f) * toPounds,
+                reps = row.number(row.text("reps"), String::toIntOrNull) ?: 0,
+                distanceMiles = row.text("distance_miles").toFloatOrNull(),
+                durationSeconds = row.text("duration_seconds").toIntOrNull(),
+                rpe = row.text("rpe").toFloatOrNull()
             )
         }
-
-        val exercises = exerciseMap.map { (name, sets) ->
-            HevyExerciseData(name = name, sets = sets.sortedBy { it.setIndex })
-        }
-
         return HevyWorkoutData(
-            title = title,
-            startTime = startTime,
-            endTime = endTime,
-            durationMinutes = durationMin,
-            exercises = exercises
+            title = rows.first().text("title"),
+            startTime = start,
+            endTime = end,
+            // Capped at 5 hours: a session left running overnight is not a 14 hour workout.
+            durationMinutes = ((end.time - start.time) / 60000).toInt().coerceIn(0, 300),
+            exercises = exercises.map { (name, sets) -> HevyExerciseData(name, sets.sortedBy { it.setIndex }) }
         )
     }
 
-    private fun parseDateSafe(dateStr: String): Date? {
-        return try {
-            dateFormat.parse(dateStr)
-        } catch (_: Exception) {
-            null
+    private fun String.toFiniteFloat() = toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }
+
+    /** Splits on commas and line breaks outside quotes; a doubled quote is a literal one. */
+    private fun splitRecords(csv: String): List<List<String>> {
+        val records = mutableListOf<List<String>>()
+        var fields = mutableListOf<String>()
+        val field = StringBuilder()
+        var quoted = false
+        var i = 0
+        fun endRecord() {
+            fields += field.toString()
+            field.clear()
+            if (fields.any { it.isNotBlank() }) records += fields
+            fields = mutableListOf()
         }
-    }
-
-    private fun parseCsvLine(line: String): List<String> {
-        val result = mutableListOf<String>()
-        var current = StringBuilder()
-        var inQuotes = false
-
-        for (char in line) {
+        while (i < csv.length) {
+            val c = csv[i]
             when {
-                char == '"' -> inQuotes = !inQuotes
-                char == ',' && !inQuotes -> {
-                    result.add(current.toString())
-                    current = StringBuilder()
-                }
-                else -> current.append(char)
+                c == '"' && quoted && csv.getOrNull(i + 1) == '"' -> { field.append('"'); i++ }
+                c == '"' -> quoted = !quoted
+                quoted -> field.append(c)
+                c == ',' -> { fields += field.toString(); field.clear() }
+                c == '\n' -> endRecord()
+                c != '\r' -> field.append(c)
             }
+            i++
         }
-        result.add(current.toString())
-
-        return result
+        if (quoted) throw HevyFormatException("The file is cut off. Export it from Hevy again.")
+        endRecord()
+        return records
     }
+
+    private fun unreadable(index: Int): Nothing =
+        throw HevyFormatException("Row ${index + 2} of the file can't be read, so nothing was added.")
 }

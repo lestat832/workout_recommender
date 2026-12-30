@@ -133,20 +133,7 @@ class GenerateWorkoutUseCase @Inject constructor(
             val candidates = slot.candidates
             if (candidates.isEmpty()) return@mapIndexedNotNull null
 
-            val filtered = when (slot.label) {
-                "LEGS" -> {
-                    val preferred = candidates.filter { it.id in LmuLegCatalog.allowedIds }
-                    when {
-                        preferred.size >= 3 -> preferred
-                        preferred.isNotEmpty() -> (preferred + candidates).distinctBy { it.id }
-                        else -> candidates
-                    }
-                }
-                // Any other slot that reaches a leg movement keeps to the curated list too.
-                else -> candidates.filter {
-                    it.muscleGroups.firstOrNull() != MuscleGroup.LEGS || it.id in LmuLegCatalog.allowedIds
-                }
-            }.filterNot { it.id in selectedIds }
+            val filtered = eligibleForSlot(slot.label, candidates).filterNot { it.id in selectedIds }
 
             // Bench press priority: force into chest slot if overdue
             if ((slot.label == "CHEST" || slot.label == "PUSH_ANCHOR") &&
@@ -281,5 +268,23 @@ class GenerateWorkoutUseCase @Inject constructor(
         val daysFromMonday = (cal.get(Calendar.DAY_OF_WEEK) - Calendar.MONDAY + 7) % 7
         cal.add(Calendar.DAY_OF_YEAR, -daysFromMonday)
         return cal.time
+    }
+}
+
+/**
+ * Narrows a slot's [candidates] to the curated leg list. The anchor accepts
+ * other legs only when no curated one is available. A finisher counts any
+ * STRENGTH_LEGS exercise as a leg movement, whatever its first muscle. The
+ * BACK slot does not, so deadlifts still appear there.
+ */
+internal fun eligibleForSlot(label: String, candidates: List<Exercise>): List<Exercise> {
+    val curated = candidates.filter { it.id in LmuLegCatalog.allowedIds }
+    if (label == "LEGS") return curated.ifEmpty { candidates }
+
+    val isFinisher = label.endsWith("_FINISHER")
+    return candidates.filter {
+        val isLegMovement = it.muscleGroups.firstOrNull() == MuscleGroup.LEGS ||
+            (isFinisher && it.exerciseCategory == ExerciseCategory.STRENGTH_LEGS)
+        !isLegMovement || it.id in LmuLegCatalog.allowedIds
     }
 }

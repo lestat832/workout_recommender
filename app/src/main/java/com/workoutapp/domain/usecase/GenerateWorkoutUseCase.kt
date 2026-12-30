@@ -93,12 +93,8 @@ class GenerateWorkoutUseCase @Inject constructor(
             )
 
             isRegularStrengthGym -> listOf(
-                SlotSpec(
-                    "PULL_ANCHOR",
-                    (exercisesByMuscle[MuscleGroup.LEGS].orEmpty() +
-                        exercisesByMuscle[MuscleGroup.BACK].orEmpty())
-                        .distinctBy { it.id }
-                ),
+                // The pull anchor is always a leg movement.
+                SlotSpec("LEGS", exercisesByMuscle[MuscleGroup.LEGS].orEmpty()),
                 SlotSpec("BACK", exercisesByMuscle[MuscleGroup.BACK].orEmpty()),
                 SlotSpec(
                     "PULL_FINISHER",
@@ -138,7 +134,7 @@ class GenerateWorkoutUseCase @Inject constructor(
             if (candidates.isEmpty()) return@mapIndexedNotNull null
 
             val filtered = when (slot.label) {
-                "LEGS", "PULL_ANCHOR" -> {
+                "LEGS" -> {
                     val preferred = candidates.filter { it.id in LmuLegCatalog.allowedIds }
                     when {
                         preferred.size >= 3 -> preferred
@@ -146,15 +142,11 @@ class GenerateWorkoutUseCase @Inject constructor(
                         else -> candidates
                     }
                 }
-                else -> candidates
-            }
-                .filterNot { it.id in selectedIds }
-                .ifEmpty {
-                    when (slot.label) {
-                        "LEGS", "PULL_ANCHOR" -> candidates.filter { it.id !in selectedIds }
-                        else -> candidates.filterNot { it.id in selectedIds }
-                    }
+                // Any other slot that reaches a leg movement keeps to the curated list too.
+                else -> candidates.filter {
+                    it.muscleGroups.firstOrNull() != MuscleGroup.LEGS || it.id in LmuLegCatalog.allowedIds
                 }
+            }.filterNot { it.id in selectedIds }
 
             // Bench press priority: force into chest slot if overdue
             if ((slot.label == "CHEST" || slot.label == "PUSH_ANCHOR") &&

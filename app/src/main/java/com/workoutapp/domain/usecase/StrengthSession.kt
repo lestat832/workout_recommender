@@ -51,6 +51,14 @@ object SetFlow {
         }
     }
 
+    /** The reserve answer is about the last finished set, so it ends when another one is finished. */
+    fun finish(exercise: WorkoutExercise, index: Int, type: SetType): WorkoutExercise =
+        exercise.copy(sets = finish(exercise.sets, index, type), rir = null)
+
+    /** For every save. Without a finished set there is nothing to have reps in reserve for. */
+    fun keepReserve(exercises: List<WorkoutExercise>): List<WorkoutExercise> =
+        exercises.map { ex -> if (ex.sets.any { it.completed }) ex else ex.copy(rir = null) }
+
     /**
      * The set that "Add set" adds: the last finished working set again, or the last planned one.
      * A warm-up or ramp set is repeated only when there is no working set.

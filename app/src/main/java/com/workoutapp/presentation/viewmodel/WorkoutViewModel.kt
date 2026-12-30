@@ -315,12 +315,12 @@ class WorkoutViewModel @Inject constructor(
         val set = exercise.sets.getOrNull(index) ?: return
         if (set.completed || set.reps < 1) return
         val type = state.typeOf(exerciseId, index)
-        val sets = SetFlow.finish(exercise.sets, index, type)
+        val finished = SetFlow.finish(exercise, index, type)
         _uiState.value = state.copy(
-            exercises = state.exercises.map { if (it.id == exerciseId) it.copy(sets = sets) else it },
+            exercises = state.exercises.map { if (it.id == exerciseId) finished else it },
             activeExerciseId = exerciseId,
             fixingIndex = null,
-            rest = SetFlow.restSeconds(sets, index, type)?.let { RestTimer.start(it, SystemClock.elapsedRealtime()) }
+            rest = SetFlow.restSeconds(finished.sets, index, type)?.let { RestTimer.start(it, SystemClock.elapsedRealtime()) }
         )
         autosaveProgress()
     }
@@ -670,7 +670,7 @@ class WorkoutViewModel @Inject constructor(
                     workoutRepository.saveWorkout(
                         workout.copy(
                             status = WorkoutStatus.INCOMPLETE,
-                            exercises = sanitizeRirForPersist(state.exercises)
+                            exercises = SetFlow.keepReserve(state.exercises)
                         )
                     )
                 } catch (e: CancellationException) {
@@ -706,7 +706,7 @@ class WorkoutViewModel @Inject constructor(
                 val state = _uiState.value
                 if (state.isLoading || state.exercises.isEmpty()) return@withLock
                 try {
-                    workoutRepository.saveWorkout(workout.copy(exercises = sanitizeRirForPersist(state.exercises)))
+                    workoutRepository.saveWorkout(workout.copy(exercises = SetFlow.keepReserve(state.exercises)))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -727,17 +727,6 @@ class WorkoutViewModel @Inject constructor(
         cal.add(Calendar.DAY_OF_YEAR, dateOffset)
         return cal.time
     }
-
-    /**
-     * RIR is only meaningful for a fully-completed exercise. Strip it otherwise
-     * so the DB never holds a stale rir for an exercise with zero completed
-     * volume (see round-2 validation notes).
-     */
-    private fun sanitizeRirForPersist(exercises: List<WorkoutExercise>): List<WorkoutExercise> =
-        exercises.map { ex ->
-            val allComplete = ex.sets.isNotEmpty() && ex.sets.all { it.completed }
-            if (allComplete) ex else ex.copy(rir = null)
-        }
 
     private suspend fun computeFatigueWarning(exercises: List<WorkoutExercise>): String? {
         if (exercises.isEmpty()) return null
@@ -763,8 +752,8 @@ class WorkoutViewModel @Inject constructor(
     fun completeWorkout() {
         if (!exercisesShown) return
         val workout = currentWorkout ?: return
-        // Drop unfinished rows first, so stopping early keeps the reps-in-reserve answer.
-        val exercisesToPersist = sanitizeRirForPersist(SetFlow.forHistory(_uiState.value.exercises))
+        // Every exercise left here has a finished set, so its reps-in-reserve answer stays.
+        val exercisesToPersist = SetFlow.forHistory(_uiState.value.exercises)
         if (exercisesToPersist.isEmpty()) return
 
         viewModelScope.launch {

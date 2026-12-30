@@ -137,6 +137,19 @@ class StrengthSessionTest {
         assertEquals(2, kept.single().rir)
     }
 
+    @Test fun `a reserve answer survives an unfinished set that was added later`() {
+        val answered = ex("a", listOf(done(8, 155f), open(8, 155f)), rir = 2)
+        assertEquals(2, SetFlow.keepReserve(listOf(answered)).single().rir)
+        assertNull("nothing finished", SetFlow.keepReserve(listOf(ex("a", listOf(open(8, 155f)), rir = 2))).single().rir)
+    }
+
+    @Test fun `finishing another set clears the reserve answer`() {
+        val answered = ex("a", listOf(done(8, 155f), open(8, 155f)), rir = 2)
+        val finished = SetFlow.finish(answered, 1, SetType.WORKING)
+        assertEquals(listOf(done(8, 155f), done(8, 155f)), finished.sets)
+        assertNull(finished.rir)
+    }
+
     @Test fun `rest never goes negative`() {
         val rest = RestTimer.start(90, now = 1_000)
         assertEquals(90_000, rest.remainingMs(1_000))

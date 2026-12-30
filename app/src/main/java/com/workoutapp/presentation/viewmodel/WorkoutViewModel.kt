@@ -121,23 +121,22 @@ class WorkoutViewModel @Inject constructor(
                         )
                     }
                 )
-                val prescriptions = buildPrescriptions(workout.exercises)
-                val hydratedExercises = applyInitialRepTargets(workout.exercises, prescriptions)
-                val hydratedWorkout = workout.copy(exercises = hydratedExercises)
 
-                workoutRepository.createWorkout(hydratedWorkout)
+                workoutRepository.createWorkout(workout)
                 // Persist exercises immediately so the in-progress restore path at
                 // startWorkout() can recover the workout even if the process is
                 // killed before the user interacts. Without this, createWorkout
                 // writes only the parent row and restore fails its exercises
                 // non-empty check, forcing a fresh generation.
-                workoutRepository.replaceExercisesForWorkout(hydratedWorkout.id, hydratedWorkout.exercises)
-                currentWorkout = hydratedWorkout
-                val fatigueWarning = runCatching { computeFatigueWarning(hydratedWorkout.exercises) }.getOrNull()
+                workoutRepository.replaceExercisesForWorkout(workout.id, workout.exercises)
+                currentWorkout = workout
+
+                val prescriptions = buildPrescriptions(workout.exercises)
+                val fatigueWarning = runCatching { computeFatigueWarning(workout.exercises) }.getOrNull()
 
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    exercises = hydratedWorkout.exercises,
+                    exercises = workout.exercises,
                     prescriptions = prescriptions,
                     fatigueWarning = fatigueWarning
                 )
@@ -301,12 +300,8 @@ class WorkoutViewModel @Inject constructor(
                 // Rebuild prescriptions so the freshly-shuffled slot reflects the new
                 // exercise's profile/history, not the stale prescription from the swap-out.
                 val updatedPrescriptions = buildPrescriptions(_uiState.value.exercises)
-                val hydratedExercises = applyInitialRepTargets(_uiState.value.exercises, updatedPrescriptions)
-                _uiState.value = _uiState.value.copy(
-                    exercises = hydratedExercises,
-                    prescriptions = updatedPrescriptions
-                )
-                currentWorkout = currentWorkout?.copy(exercises = hydratedExercises)
+                _uiState.value = _uiState.value.copy(prescriptions = updatedPrescriptions)
+                currentWorkout = currentWorkout?.copy(exercises = _uiState.value.exercises)
             }
         }
     }
@@ -332,10 +327,9 @@ class WorkoutViewModel @Inject constructor(
                 )
             }
             val prescriptions = buildPrescriptions(newWorkoutExercises)
-            val hydratedExercises = applyInitialRepTargets(newWorkoutExercises, prescriptions)
-            currentWorkout = workout.copy(exercises = hydratedExercises)
+            currentWorkout = workout.copy(exercises = newWorkoutExercises)
             _uiState.value = _uiState.value.copy(
-                exercises = hydratedExercises,
+                exercises = newWorkoutExercises,
                 prescriptions = prescriptions
             )
             autosaveProgress()
@@ -350,13 +344,7 @@ class WorkoutViewModel @Inject constructor(
             if (workoutExercise.id == oldExerciseId) {
                 workoutExercise.copy(
                     exercise = newExercise,
-                    sets = listOf(
-                        com.workoutapp.domain.model.Set(
-                            reps = initialRepTargetFor(newExercise, null),
-                            weight = 0f,
-                            completed = false
-                        )
-                    ),
+                    sets = listOf(com.workoutapp.domain.model.Set(reps = 0, weight = 0f, completed = false)),
                     rir = null,
                     prescription = null,
                 )
@@ -381,13 +369,7 @@ class WorkoutViewModel @Inject constructor(
             id = UUID.randomUUID().toString(),
             workoutId = workoutId,
             exercise = exercise,
-            sets = listOf(
-                com.workoutapp.domain.model.Set(
-                    reps = initialRepTargetFor(exercise, null),
-                    weight = 0f,
-                    completed = false
-                )
-            )
+            sets = listOf(com.workoutapp.domain.model.Set(reps = 0, weight = 0f, completed = false))
         )
         
         val exercises = _uiState.value.exercises + newWorkoutExercise
@@ -454,35 +436,6 @@ class WorkoutViewModel @Inject constructor(
 
             workoutExercise.id to prescription
         }.toMap()
-    }
-
-    private fun applyInitialRepTargets(
-        exercises: List<WorkoutExercise>,
-        prescriptions: Map<String, WorkoutPrescription>
-    ): List<WorkoutExercise> = exercises.map { workoutExercise ->
-        val initialReps = initialRepTargetFor(
-            exercise = workoutExercise.exercise,
-            prescription = prescriptions[workoutExercise.id]
-        )
-        workoutExercise.copy(
-            sets = workoutExercise.sets.mapIndexed { index, set ->
-                if (index == 0 && set.reps <= 0 && initialReps > 0) set.copy(reps = initialReps) else set
-            }
-        )
-    }
-
-    private fun initialRepTargetFor(
-        exercise: Exercise,
-        prescription: WorkoutPrescription?
-    ): Int {
-        val firstWorkingSet = prescription?.workingSets?.firstOrNull()
-        val suggested = firstWorkingSet?.targetRepsMin
-        return when {
-            prescription == null -> 10
-            suggested != null && firstWorkingSet.recommendedWeight == null -> maxOf(10, suggested)
-            suggested != null && exercise.equipment.equals("Bodyweight", ignoreCase = true) -> maxOf(10, suggested)
-            else -> 0
-        }
     }
 
     fun getCurrentWorkoutType(): WorkoutType? {

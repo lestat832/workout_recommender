@@ -16,6 +16,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,7 +49,13 @@ fun HistoryRow(workout: Workout, totalWeight: Float, onDelete: () -> Unit) {
     val rounds = workout.completedRounds
     Column(
         Modifier.fillMaxWidth()
-            .combinedClickable(onClick = { expanded = !expanded }, onLongClick = { confirmDelete = true })
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .combinedClickable(
+                onClickLabel = if (expanded) "Hide details" else "Show details",
+                onClick = { expanded = !expanded },
+                onLongClickLabel = "Delete workout",
+                onLongClick = { confirmDelete = true }
+            )
             .animateContentSize()
     ) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

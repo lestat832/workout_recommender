@@ -86,8 +86,12 @@ class HomeViewModel @Inject constructor(
     val week: StateFlow<List<WeekDay>> = _week.asStateFlow()
 
     /** All gyms, so a home session still counts while the gym tab is selected. */
+    private var refreshWeekJob: Job? = null
+
     fun refreshWeek() {
-        viewModelScope.launch {
+        // Cancel the previous refresh so an older result cannot land after a newer one.
+        refreshWeekJob?.cancel()
+        refreshWeekJob = viewModelScope.launch {
             val now = effectiveNow()
             val since = WeekStrip.monday(now)
             val dates = workoutRepository.getCompletedWorkoutSummariesSince(since).map { it.date }

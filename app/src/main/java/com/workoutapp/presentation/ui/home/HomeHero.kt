@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,8 +18,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -28,6 +31,8 @@ import com.workoutapp.domain.model.WorkoutType
 import com.workoutapp.domain.usecase.WeekDay
 import com.workoutapp.presentation.ui.components.*
 import com.workoutapp.presentation.ui.theme.*
+import java.text.DateFormatSymbols
+import java.util.Calendar
 
 fun workoutTitle(type: WorkoutType, format: WorkoutFormat?): String = when (format) {
     WorkoutFormat.EMOM -> "Pack Run, EMOM"
@@ -91,24 +96,32 @@ fun HomeHero(
 
 @Composable
 fun GymSwitch(gyms: List<Gym>, selectedId: Long?, onSelect: (Long) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(NightSurface)) {
+    Row(Modifier.fillMaxWidth().background(NightSurface).selectableGroup()) {
         gyms.forEach { gym ->
             val on = gym.id == selectedId
             Box(
-                Modifier.weight(1f).heightIn(min = 48.dp).background(if (on) NightRaised else NightSurface).clickable { onSelect(gym.id) },
+                Modifier.weight(1f).heightIn(min = 48.dp).background(if (on) NightRaised else NightSurface)
+                    .selectable(selected = on, onClick = { onSelect(gym.id) }, role = Role.Tab),
                 contentAlignment = Alignment.Center
             ) { Text(gym.name, style = MaterialTheme.typography.labelLarge, color = if (on) TextPrimary else TextMuted) }
         }
     }
 }
 
+/** One spoken label per day, such as "Wednesday 30, today, trained". The strip always runs Monday to Sunday. */
+internal fun dayLabel(index: Int, day: WeekDay): String {
+    val calendarDay = if (index == 6) Calendar.SUNDAY else index + Calendar.MONDAY
+    val name = DateFormatSymbols.getInstance().weekdays[calendarDay]
+    return listOfNotNull("$name ${day.dayOfMonth}", if (day.isToday) "today" else null, if (day.trained) "trained" else null).joinToString(", ")
+}
+
 @Composable
 fun WeekMoons(week: List<WeekDay>) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        week.forEach { day ->
-            val state = listOfNotNull(if (day.isToday) "today" else null, if (day.trained) "trained" else null).joinToString(", ")
+        week.forEachIndexed { index, day ->
+            val label = dayLabel(index, day)
             Column(
-                Modifier.semantics(mergeDescendants = true) { contentDescription = state },
+                Modifier.clearAndSetSemantics { contentDescription = label },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(day.letter, style = MaterialTheme.typography.labelSmall, color = TextMuted)

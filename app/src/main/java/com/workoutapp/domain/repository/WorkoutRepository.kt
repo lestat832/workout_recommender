@@ -17,6 +17,7 @@ interface WorkoutRepository {
     suspend fun getLastWorkout(): Workout?
     suspend fun getLastCompletedWorkoutByGym(gymId: Long): Workout?
     suspend fun getConditioningWorkoutsInMonth(gymId: Long): List<Workout>
+    /** True when a completed conditioning workout of this [format] exists on [day]. */
     suspend fun hasConditioningWorkoutOn(gymId: Long, format: WorkoutFormat, day: Date): Boolean
     fun getWorkoutsByStatus(status: WorkoutStatus): Flow<List<Workout>>
     suspend fun addExerciseToWorkout(workoutId: String, exercise: WorkoutExercise)

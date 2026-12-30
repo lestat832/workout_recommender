@@ -89,7 +89,8 @@ class WorkoutRepositoryImpl @Inject constructor(
         }
         val start = cal.time
         cal.add(Calendar.DAY_OF_YEAR, 1)
-        return workoutDao.getConditioningWorkoutsInRange(gymId, start, cal.time).any { it.format == format }
+        return workoutDao.getConditioningWorkoutsInRange(gymId, start, cal.time)
+            .any { it.format == format && it.status == WorkoutStatus.COMPLETED }
     }
 
     override fun getWorkoutsByStatus(status: WorkoutStatus): Flow<List<Workout>> {

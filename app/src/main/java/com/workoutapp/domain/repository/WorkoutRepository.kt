@@ -17,8 +17,9 @@ interface WorkoutRepository {
     suspend fun saveWorkout(workout: Workout)
     /** Adds finished workouts and any new exercises in one transaction: all or nothing. */
     suspend fun importWorkouts(workouts: List<Workout>, newExercises: List<Exercise>)
-    /** Moves history from [fromId] to [toId] and removes [fromId]. False when either is missing. */
+    /** Moves single stored exercise rows to [toId]. False when that exercise is missing. */
     suspend fun moveRowsToExercise(rowIds: List<String>, toId: String): Boolean
+    /** Moves history from [fromId] to [toId] and removes [fromId]. False when either is missing. */
     suspend fun mergeExercise(fromId: String, toId: String): Boolean
     suspend fun deleteWorkout(workoutId: String)
     suspend fun getWorkoutById(id: String): Workout?

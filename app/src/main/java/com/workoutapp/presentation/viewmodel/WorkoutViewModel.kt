@@ -415,6 +415,8 @@ class WorkoutViewModel @Inject constructor(
             // The slot may have been removed or replaced while the candidates were loading, or the
             // user may have finished a set in it, which a swap would clear without asking.
             val slot = _uiState.value.exercises.firstOrNull { it.id == exerciseId } ?: return@launch
+            // A second tap that lands after another swap is dropped: it was meant for the old exercise.
+            if (slot.exercise.id != currentExercise.exercise.id) return@launch
             if (SetFlow.gainedFinishedSet(before = currentExercise.sets, now = slot.sets)) return@launch
             if (pool.isNotEmpty()) {
                 val picked = pool.random()

@@ -489,10 +489,12 @@ class InitializeExercisesUseCase @Inject constructor(
 
             // Weighted split squats from Hevy were stored as the bodyweight version, so they never shaped its weights.
             safeRun(KEY_SPLIT_SQUAT_HISTORY_MOVED) {
+                check(prefs.getBoolean(KEY_HEVY_HISTORY_SEEDED, false)) { "the Hevy history is not stored yet" }
                 rebuildGuard.withLock {
                     val rows = SplitSquatHistory.rowsToMove(
                         hevyHistorySeeder.bundledWorkouts(), workoutRepository.getAllCompletedWorkoutsWithExercises()
                     )
+                    android.util.Log.i("InitExercises", "Split squat sessions to move: ${rows.size}")
                     if (rows.isNotEmpty()) {
                         prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, true).commit()
                         check(workoutRepository.moveRowsToExercise(rows, SplitSquatHistory.DUMBBELL_ID)) { "dumbbell split squat is missing" }

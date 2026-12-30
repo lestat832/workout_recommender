@@ -43,6 +43,11 @@ class SplitSquatHistoryTest {
         assertEquals(listOf("a"), SplitSquatHistory.rowsToMove(listOf(hevy(at(5, 9))), listOf(saved("a", at(5, 9), plyoBox))))
     }
 
+    @Test fun `the name matches however it was written`() =
+        assertEquals(listOf("a"), SplitSquatHistory.rowsToMove(
+            listOf(hevy(at(5, 9))), listOf(saved("a", at(5, 9), bodyweight.copy(name = "bulgarian split squat ")))
+        ))
+
     @Test fun `a session stored in another time zone still moves`() =
         assertEquals(listOf("a"), SplitSquatHistory.rowsToMove(listOf(hevy(at(5, 9))), listOf(saved("a", at(6, 1)))))
 

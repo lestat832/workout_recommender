@@ -21,11 +21,11 @@ object SplitSquatHistory {
     fun rowsToMove(bundled: List<HevyWorkoutData>, stored: List<Workout>): List<String> {
         val candidates = stored.filter { it.format == WorkoutFormat.STRENGTH }.flatMap { workout ->
             workout.exercises
-                .filter { it.exercise.name == NAME && it.exercise.id != DUMBBELL_ID }
+                .filter { it.exercise.name.isSplitSquat() && it.exercise.id != DUMBBELL_ID }
                 .map { row -> Triple(row.id, workout.date.time, row.sets.map { halfPounds(it.weight) to it.reps }) }
         }
         return bundled.flatMap { workout ->
-            workout.exercises.filter { it.name == NAME }.mapNotNull { session ->
+            workout.exercises.filter { it.name.isSplitSquat() }.mapNotNull { session ->
                 val sets = session.sets.map { halfPounds(it.weightLbs) to it.reps }
                 candidates
                     .filter { (_, date, storedSets) -> storedSets == sets && abs(date - workout.startTime.time) <= WINDOW_MS }
@@ -33,6 +33,9 @@ object SplitSquatHistory {
             }
         }.distinct()
     }
+
+    // As loose as the step that first stored this history, which ignored case.
+    private fun String.isSplitSquat() = trim().equals(NAME, ignoreCase = true)
 
     private fun halfPounds(weight: Float) = (weight * 2).roundToInt()
 }

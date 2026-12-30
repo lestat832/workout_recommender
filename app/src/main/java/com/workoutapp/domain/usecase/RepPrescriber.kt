@@ -42,12 +42,12 @@ object RepPrescriber {
     )
 
     /**
-     * Tier classification for all 63 Home Gym catalog movements, keyed by
-     * stable exercise id. Any id missing from this map returns "—" from
-     * [prescribe], which surfaces the gap in UI review.
+     * Tier classification for Home Gym catalog movements, keyed by stable
+     * exercise id. An id missing from both this map and [specialDisplays]
+     * returns "—" from [prescribe]; RepPrescriberTest checks that none does.
      */
     private val classifications: Map<String, Classification> = mapOf(
-        // ── CARDIO (7) — all T7 ─────────────────────────────────────────
+        // ── CARDIO — all T7 ─────────────────────────────────────────────
         "custom_row_200_400m" to Classification(Tier.T7),
         "custom_jump_rope_40_60s" to Classification(Tier.T7),
         "custom_burpees" to Classification(Tier.T7),
@@ -56,7 +56,7 @@ object RepPrescriber {
         "custom_bag_rounds" to Classification(Tier.T7),
         "custom_bag_combos" to Classification(Tier.T7),
 
-        // ── LOWER BODY (16) ─────────────────────────────────────────────
+        // ── LOWER BODY ──────────────────────────────────────────────────
         "custom_heavy_db_goblet_squat" to Classification(Tier.T1),
         "custom_heavy_db_lunge" to Classification(Tier.T1, unilateral = true),
         "custom_pair_db_squat" to Classification(Tier.T2),
@@ -75,8 +75,15 @@ object RepPrescriber {
         "custom_kb_single_leg_deadlift" to Classification(Tier.T2, unilateral = true),
         "custom_slider_reverse_lunge" to Classification(Tier.T4, unilateral = true),
         "custom_slider_hamstring_curl" to Classification(Tier.T4),
+        "custom_step_up" to Classification(Tier.T3, unilateral = true),
+        "custom_bulgarian_split_squat" to Classification(Tier.T3, unilateral = true),
+        "custom_box_squat" to Classification(Tier.T4),
+        "custom_single_leg_glute_bridge" to Classification(Tier.T3, unilateral = true),
+        "custom_wall_sit" to Classification(Tier.T5),
+        "custom_jump_lunges" to Classification(Tier.T4),
+        "custom_cossack_squat" to Classification(Tier.T3, unilateral = true),
 
-        // ── UPPER PULL (7) ──────────────────────────────────────────────
+        // ── UPPER PULL ──────────────────────────────────────────────────
         "custom_pull_up" to Classification(Tier.T3),
         "custom_heavy_db_row" to Classification(Tier.T1, unilateral = true),
         "custom_trx_row" to Classification(Tier.T3),
@@ -85,7 +92,7 @@ object RepPrescriber {
         "custom_trx_y_fly" to Classification(Tier.T3),
         "custom_trx_power_pull" to Classification(Tier.T3, unilateral = true),
 
-        // ── UPPER PUSH (9) ──────────────────────────────────────────────
+        // ── UPPER PUSH ──────────────────────────────────────────────────
         "custom_atomic_pushup_trx" to Classification(Tier.T3),
         "custom_atomic_pushup_sliders" to Classification(Tier.T3),
         "custom_heavy_db_push_press" to Classification(Tier.T1, unilateral = true),
@@ -95,8 +102,16 @@ object RepPrescriber {
         "custom_trx_t_pushup" to Classification(Tier.T3, unilateral = true),
         "custom_trx_spiderman_pushup" to Classification(Tier.T3),
         "custom_trx_clap_pushup" to Classification(Tier.T3),
+        "custom_decline_pushup" to Classification(Tier.T3),
+        "custom_diamond_pushup" to Classification(Tier.T3),
+        "custom_spiderman_pushup" to Classification(Tier.T3),
+        "custom_single_leg_pushup" to Classification(Tier.T3, unilateral = true),
+        "custom_archer_pushup" to Classification(Tier.T3, unilateral = true),
+        "custom_hindu_pushup" to Classification(Tier.T3),
+        "custom_wide_grip_pushup" to Classification(Tier.T3),
+        "custom_tricep_dip" to Classification(Tier.T3),
 
-        // ── CORE (13) ───────────────────────────────────────────────────
+        // ── CORE ────────────────────────────────────────────────────────
         "custom_ab_wheel_rollout" to Classification(Tier.T6),
         "custom_plank" to Classification(Tier.T5),
         "custom_hollow_hold" to Classification(Tier.T5),
@@ -112,8 +127,13 @@ object RepPrescriber {
         "custom_med_ball_sit_up" to Classification(Tier.T6),
         "custom_slider_pike" to Classification(Tier.T6),
         "custom_slider_body_saw" to Classification(Tier.T6),
+        "custom_leg_raises" to Classification(Tier.T6),
+        "custom_suitcase_crunch" to Classification(Tier.T6),
+        "custom_v_sit" to Classification(Tier.T5),
+        "custom_windshield_wipers" to Classification(Tier.T6, unilateral = true),
+        "custom_elevated_knee_crunch" to Classification(Tier.T6),
 
-        // ── CONDITIONING / BODYWEIGHT (13) ──────────────────────────────
+        // ── CONDITIONING / BODYWEIGHT ───────────────────────────────────
         "custom_mountain_climbers" to Classification(Tier.T4),
         "custom_jump_squats" to Classification(Tier.T4),
         "custom_lunges" to Classification(Tier.T4),
@@ -127,8 +147,13 @@ object RepPrescriber {
         "custom_kb_clean" to Classification(Tier.T2, unilateral = true),
         "custom_kb_snatch" to Classification(Tier.T2, unilateral = true),
         "custom_wall_ball_squats" to Classification(Tier.T4),
-        "custom_slider_mountain_climber" to Classification(Tier.T4)
+        "custom_slider_mountain_climber" to Classification(Tier.T4),
+        "custom_step_up_jump" to Classification(Tier.T4),
+        "custom_bear_crawl" to Classification(Tier.T5)
     )
+
+    private fun both(emom: String, amrap: String) =
+        mapOf(WorkoutFormat.EMOM to emom, WorkoutFormat.AMRAP to amrap)
 
     /**
      * Cardio movements with intrinsic distance/time/rep targets use hand-tuned
@@ -200,7 +225,20 @@ object RepPrescriber {
         "custom_slider_mountain_climber" to mapOf(
             WorkoutFormat.EMOM to "× 40-50 total",
             WorkoutFormat.AMRAP to "× 30-40 total"
-        )
+        ),
+        "custom_chin_up" to both("× 5-6", "× 3-5"),
+        "custom_clap_pushup" to both("× 6-8", "× 5-6"),
+        "custom_bicycle_crunch" to both("× 30-40 total", "× 20-30 total"),
+        "custom_scissor_kicks" to both("× 30-40 total", "× 20-30 total"),
+        "custom_flutter_kicks" to both("× 30-40 total", "× 20-30 total"),
+        "custom_russian_twist" to both("× 30-40 total", "× 20-30 total"),
+        "custom_hanging_knee_raise" to both("× 8-12", "× 6-10"),
+        "custom_box_jump" to both("× 8-10", "× 6-8"),
+        "custom_box_jump_over" to both("× 8-10", "× 6-8"),
+        "custom_depth_jump" to both("× 5-6", "× 4-5"),
+        "custom_box_toe_taps" to both("× 40-50 total", "× 30-40 total"),
+        "custom_box_burpee" to both("× 8-10", "× 6-8"),
+        "custom_inchworm" to both("× 6-8", "× 5-6")
     )
 
     /**

@@ -1,5 +1,6 @@
 package com.workoutapp.presentation.ui.workout
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -74,21 +75,24 @@ fun WorkoutScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     
+    // Silently cancel (cleans up the in-progress DB row) when there's nothing to save: no
+    // logged sets means the user never really started. Only prompt Save/Discard/Continue
+    // once progress exists. The system back gesture does the same as the arrow.
+    val leave: () -> Unit = {
+        if (uiState.error != null || uiState.exercises.isEmpty() || !uiState.hasLoggedSets) {
+            viewModel.cancelWorkout()
+        } else {
+            showCancelDialog = true
+        }
+    }
+    BackHandler(onBack = leave)
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("The Hunt") },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        // Silently cancel (cleans up the in-progress DB row) when there's
-                        // nothing to save — no logged sets means the user never really
-                        // started. Only prompt Save/Discard/Continue once progress exists.
-                        if (uiState.error != null || uiState.exercises.isEmpty() || !uiState.hasLoggedSets) {
-                            viewModel.cancelWorkout()
-                        } else {
-                            showCancelDialog = true
-                        }
-                    }) {
+                    IconButton(onClick = leave) {
                         Icon(
                             Icons.Default.ArrowBack,
                             contentDescription = "Back"

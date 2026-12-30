@@ -13,7 +13,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.WorkoutApp"
+        android:theme="@style/Theme.FortisLupus"
         tools:targetApi="31">
         <provider
             android:name="androidx.startup.InitializationProvider"
@@ -33,7 +33,7 @@
         <activity
             android:name=".presentation.SplashActivity"
             android:exported="true"
-            android:theme="@style/Theme.WorkoutApp">
+            android:theme="@style/Theme.FortisLupus">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -44,7 +44,8 @@
             android:name=".presentation.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.WorkoutApp">
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.FortisLupus">
 
             <!-- Strava OAuth callback -->
             <intent-filter>

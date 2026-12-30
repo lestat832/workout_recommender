@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -20,7 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workoutapp.presentation.ui.theme.WolfBlue
-import com.workoutapp.presentation.ui.theme.WolfCharcoal
+import com.workoutapp.presentation.ui.theme.NightSurface
+import com.workoutapp.presentation.ui.theme.display
 import com.workoutapp.presentation.ui.theme.WorkoutAppTheme
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.Image
@@ -32,7 +35,10 @@ import com.workoutapp.R
 class SplashActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         setContent {
             WorkoutAppTheme {
                 SplashScreen {
@@ -63,7 +69,7 @@ fun SplashScreen(onAnimationEnd: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(WolfCharcoal),
+            .background(NightSurface),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -85,9 +91,7 @@ fun SplashScreen(onAnimationEnd: () -> Unit) {
             
             Text(
                 text = "FORTIS LUPUS",
-                fontSize = 42.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 3.sp,
+                style = display(42.sp),
                 color = Color.White
             )
             Spacer(modifier = Modifier.height(12.dp))

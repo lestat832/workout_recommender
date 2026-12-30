@@ -19,11 +19,17 @@ import com.workoutapp.domain.usecase.toWorkoutPrescription
 import java.util.concurrent.TimeUnit
 import com.workoutapp.domain.repository.TrainingProfileRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.*
 import javax.inject.Inject
 import kotlin.random.Random
@@ -59,6 +65,22 @@ class WorkoutViewModel @Inject constructor(
     private var blockState: com.workoutapp.domain.usecase.BlockPeriodization.State? = null
     private var workoutStartTime: Long = System.currentTimeMillis()
 
+    // Serialises every write of this workout. `closed` flips once the workout is completed,
+    // saved or discarded, so a late autosave (the screen's ON_PAUSE fires as it leaves) can
+    // not write the stale IN_PROGRESS copy back over the final state.
+    private val saveMutex = Mutex()
+    private var closed = false
+
+    // True only once this workout's exercises have reached the UI state (restored or newly
+    // generated). Until then the stored copy is the only complete one, so nothing may overwrite
+    // it, and a restored one may not be deleted either: a Back press mid-restore, or a restore
+    // that threw, must leave it alone.
+    private var exercisesShown = false
+
+    // True once this view model has stored a new workout, as opposed to restoring one. If it
+    // never reaches the screen it is deleted, or the next start would resume it.
+    private var createdHere = false
+
     // Per-slot history of recent shuffle picks. Keyed by WorkoutExercise.id (stable across
     // swaps after replaceExercise preserves the slot UUID). Used to bias the candidate pool
     // away from exercises that just cycled through so repeated taps actually vary.
@@ -88,6 +110,7 @@ class WorkoutViewModel @Inject constructor(
                         prescriptions = prescriptions,
                         fatigueWarning = fatigueWarning
                     )
+                    exercisesShown = true
                     return@launch
                 }
 
@@ -122,17 +145,26 @@ class WorkoutViewModel @Inject constructor(
                     }
                 )
 
-                workoutRepository.createWorkout(workout)
-                // Persist exercises immediately so the in-progress restore path at
-                // startWorkout() can recover the workout even if the process is
-                // killed before the user interacts. Without this, createWorkout
-                // writes only the parent row and restore fails its exercises
-                // non-empty check, forcing a fresh generation.
-                workoutRepository.replaceExercisesForWorkout(workout.id, workout.exercises)
-                currentWorkout = workout
+                // Persist the workout with its exercises in one transaction so the restore path
+                // above can recover it even if the process is killed before the user interacts.
+                // Under the lock, leaving either comes first and nothing is created, or comes
+                // later and finds a finished row to delete. NonCancellable so that closing the
+                // screen mid-write can't leave a row this view model doesn't know about.
+                val created = saveMutex.withLock {
+                    if (closed) return@withLock false
+                    withContext(NonCancellable) {
+                        workoutRepository.createWorkoutWithExercises(workout)
+                        currentWorkout = workout
+                        createdHere = true
+                    }
+                    true
+                }
+                if (!created) return@launch
 
                 val prescriptions = buildPrescriptions(workout.exercises)
                 val fatigueWarning = runCatching { computeFatigueWarning(workout.exercises) }.getOrNull()
+                // runCatching swallows cancellation; if the screen is gone, clean up below instead.
+                ensureActive()
 
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -140,7 +172,10 @@ class WorkoutViewModel @Inject constructor(
                     prescriptions = prescriptions,
                     fatigueWarning = fatigueWarning
                 )
+                exercisesShown = true
             } catch (e: Exception) {
+                withContext(NonCancellable) { saveMutex.withLock { deleteNewWorkout() } }
+                if (e is CancellationException) throw e
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     error = e.message ?: "Failed to generate workout"
@@ -149,6 +184,24 @@ class WorkoutViewModel @Inject constructor(
         }
     }
     
+    /**
+     * Deletes the workout this view model created, for when it never reached the screen. Does
+     * nothing for a restored one. Call with [saveMutex] held. Skips the delete use case: a
+     * workout nobody saw is in neither the training profile nor the Strava queue.
+     */
+    private suspend fun deleteNewWorkout() {
+        val workout = currentWorkout ?: return
+        if (!createdHere) return
+        withContext(NonCancellable) {
+            try {
+                workoutRepository.deleteWorkout(workout.id)
+                currentWorkout = null
+            } catch (e: Exception) {
+                Log.w("FortisLupus", "Could not delete a workout that was never shown", e)
+            }
+        }
+    }
+
     fun addSet(exerciseId: String) {
         val exercises = _uiState.value.exercises.map { exercise ->
             if (exercise.id == exerciseId) {
@@ -448,20 +501,41 @@ class WorkoutViewModel @Inject constructor(
     
     fun cancelWorkout() {
         viewModelScope.launch {
-            currentWorkout?.let { workout ->
-                deleteWorkoutUseCase(workout.id)
+            saveMutex.withLock {
+                if (closed) return@withLock
+                // Leave the screen either way, but never delete a restored workout that hasn't loaded.
+                if (exercisesShown) {
+                    currentWorkout?.let { workout ->
+                        deleteWorkoutUseCase(workout.id)
+                    }
+                } else {
+                    deleteNewWorkout()
+                }
+                closed = true
+                _uiState.value = _uiState.value.copy(isCompleted = true)
             }
-            _uiState.value = _uiState.value.copy(isCompleted = true)
         }
     }
     
     fun saveWorkoutProgress() {
+        val shownWhenTapped = exercisesShown
         viewModelScope.launch {
-            currentWorkout?.let { workout ->
+            saveMutex.withLock {
+                if (closed) return@withLock
+                val workout = currentWorkout
+                val state = _uiState.value
+                if (workout == null || !shownWhenTapped || state.isLoading || state.exercises.isEmpty()) {
+                    // Nothing trustworthy to write: leave the screen and keep the stored copy,
+                    // unless it is a new workout the user had not seen yet.
+                    if (!shownWhenTapped) deleteNewWorkout()
+                    closed = true
+                    _uiState.value = state.copy(isCompleted = true)
+                    return@withLock
+                }
                 // Sanitize RIR first (strip to null on incomplete exercises),
                 // then transactional replace (clears stale rows from shuffled-out
                 // exercises before inserting the sanitized current set).
-                val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
+                val exercisesToPersist = sanitizeRirForPersist(state.exercises)
                 workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
 
                 val incompleteWorkout = workout.copy(
@@ -469,6 +543,7 @@ class WorkoutViewModel @Inject constructor(
                     exercises = exercisesToPersist
                 )
                 workoutRepository.updateWorkout(incompleteWorkout)
+                closed = true
 
                 _uiState.value = _uiState.value.copy(isCompleted = true)
             }
@@ -486,12 +561,17 @@ class WorkoutViewModel @Inject constructor(
      */
     fun autosaveProgress() {
         viewModelScope.launch {
-            val workout = currentWorkout ?: return@launch
-            // Sanitize first so stale RIR on incomplete exercises never lands
-            // in Room, then transactional replace to clear shuffled-out rows.
-            val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
-            workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
-            workoutRepository.updateWorkout(workout.copy(exercises = exercisesToPersist))
+            saveMutex.withLock {
+                if (closed || !exercisesShown) return@withLock
+                val workout = currentWorkout ?: return@withLock
+                val state = _uiState.value
+                if (state.isLoading || state.exercises.isEmpty()) return@withLock
+                // Sanitize first so stale RIR on incomplete exercises never lands
+                // in Room, then transactional replace to clear shuffled-out rows.
+                val exercisesToPersist = sanitizeRirForPersist(state.exercises)
+                workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
+                workoutRepository.updateWorkout(workout.copy(exercises = exercisesToPersist))
+            }
         }
     }
 
@@ -535,50 +615,77 @@ class WorkoutViewModel @Inject constructor(
         return warning
     }
 
+    /**
+     * Saves the workout as it was when Complete was tapped. The screen stays editable while this
+     * waits for the lock, so later edits must not reach the finished workout.
+     */
     fun completeWorkout() {
+        if (!exercisesShown) return
+        val workout = currentWorkout ?: return
+        // Sanitize RIR first, then transactional replace for atomicity.
+        val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
+        if (exercisesToPersist.none { exercise -> exercise.sets.any { it.completed } }) return
+
         viewModelScope.launch {
-            currentWorkout?.let { workout ->
-                // Sanitize RIR first, then transactional replace for atomicity.
-                val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
-                workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
+            saveMutex.withLock {
+                if (closed) return@withLock
 
                 // Compute session duration from start time
                 val durationMin = ((System.currentTimeMillis() - workoutStartTime) / 60000).toInt()
-
-                // Update workout status
                 val completedWorkout = workout.copy(
                     status = WorkoutStatus.COMPLETED,
                     exercises = exercisesToPersist,
                     durationMinutes = durationMin
                 )
-                workoutRepository.updateWorkout(completedWorkout)
+                try {
+                    workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
+                    workoutRepository.updateWorkout(completedWorkout)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Not closed: the workout is still in progress and Complete can be tapped again.
+                    Log.e("FortisLupus", "Could not complete the workout", e)
+                    return@withLock
+                }
+                closed = true
 
-                // Update training profile
-                profileComputerUseCase.updateAfterWorkout(completedWorkout.id)
-                stravaSyncManager.queueWorkout(completedWorkout.id)
-
-                // Block state persistence on completion
-                gymId?.let { gId ->
-                    val existing = blockStateRepository.getState(gId)
-                    val absenceReason = com.workoutapp.domain.usecase.BlockPeriodization.DeloadReason.EXTENDED_ABSENCE
-                    when {
-                        // First-ever workout: initialize block 1 starting today
-                        existing == null -> {
-                            blockStateRepository.setState(gId, completedWorkout.date, 1)
-                        }
-                        // Returning from extended absence: reset with incremented block number
-                        blockState?.deloadReason == absenceReason -> {
-                            val newNumber = existing.second + 1
-                            blockStateRepository.setState(gId, completedWorkout.date, newNumber)
-                        }
-                        // Completed scheduled or plateau week-4 deload: advance to next block
-                        blockState?.weekInBlock == 4 -> {
-                            blockStateRepository.advanceBlock(gId)
-                        }
-                    }
+                try {
+                    updateAfterCompletion(completedWorkout)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The workout itself is saved, so still leave the screen.
+                    Log.e("FortisLupus", "Follow-up after completing the workout failed", e)
                 }
 
                 _uiState.value = _uiState.value.copy(isCompleted = true)
+            }
+        }
+    }
+
+    private suspend fun updateAfterCompletion(completedWorkout: Workout) {
+        // Update training profile
+        profileComputerUseCase.updateAfterWorkout(completedWorkout.id)
+        stravaSyncManager.queueWorkout(completedWorkout.id)
+
+        // Block state persistence on completion
+        gymId?.let { gId ->
+            val existing = blockStateRepository.getState(gId)
+            val absenceReason = com.workoutapp.domain.usecase.BlockPeriodization.DeloadReason.EXTENDED_ABSENCE
+            when {
+                // First-ever workout: initialize block 1 starting today
+                existing == null -> {
+                    blockStateRepository.setState(gId, completedWorkout.date, 1)
+                }
+                // Returning from extended absence: reset with incremented block number
+                blockState?.deloadReason == absenceReason -> {
+                    val newNumber = existing.second + 1
+                    blockStateRepository.setState(gId, completedWorkout.date, newNumber)
+                }
+                // Completed scheduled or plateau week-4 deload: advance to next block
+                blockState?.weekInBlock == 4 -> {
+                    blockStateRepository.advanceBlock(gId)
+                }
             }
         }
     }

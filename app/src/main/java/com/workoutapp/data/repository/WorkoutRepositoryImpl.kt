@@ -115,16 +115,7 @@ class WorkoutRepositoryImpl @Inject constructor(
         workoutId: String,
         exercises: List<WorkoutExercise>
     ) {
-        val entities = exercises.map { exercise ->
-            WorkoutExerciseEntity(
-                id = exercise.id,
-                workoutId = workoutId,
-                exerciseId = exercise.exercise.id,
-                sets = exercise.sets,
-                prescription = exercise.prescription
-            )
-        }
-        workoutDao.replaceWorkoutExercises(workoutId, entities)
+        workoutDao.replaceWorkoutExercises(workoutId, exercises.map { it.toEntity(workoutId) })
     }
 
     override suspend fun updateWorkoutExercise(exercise: WorkoutExercise) {

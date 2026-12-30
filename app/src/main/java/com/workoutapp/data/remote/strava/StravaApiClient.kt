@@ -1,11 +1,23 @@
 package com.workoutapp.data.remote.strava
 
+import com.workoutapp.BuildConfig
 import com.workoutapp.util.StravaConfig
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
+
+/**
+ * Logs only the method, URL and status, and only in debug builds. Headers and bodies
+ * carry the client secret and the user's tokens, so they must never reach logcat.
+ */
+internal fun stravaHttpLogging(
+    debug: Boolean,
+    logger: HttpLoggingInterceptor.Logger = HttpLoggingInterceptor.Logger.DEFAULT
+) = HttpLoggingInterceptor(logger).apply {
+    level = if (debug) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
+}
 
 /**
  * Strava API client singleton
@@ -18,11 +30,7 @@ object StravaApiClient {
      */
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .addInterceptor(
-                HttpLoggingInterceptor().apply {
-                    level = HttpLoggingInterceptor.Level.BODY
-                }
-            )
+            .addInterceptor(stravaHttpLogging(BuildConfig.DEBUG))
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

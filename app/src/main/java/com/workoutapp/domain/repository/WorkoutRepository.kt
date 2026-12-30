@@ -1,6 +1,7 @@
 package com.workoutapp.domain.repository
 
 import com.workoutapp.domain.model.CompletedWorkoutSummary
+import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutFormat
@@ -12,6 +13,10 @@ interface WorkoutRepository {
     suspend fun createWorkout(workout: Workout): String
     suspend fun createWorkoutWithExercises(workout: Workout)
     suspend fun updateWorkout(workout: Workout)
+    /** Adds finished workouts and any new exercises in one transaction: all or nothing. */
+    suspend fun importWorkouts(workouts: List<Workout>, newExercises: List<Exercise>)
+    /** Moves history from [fromId] to [toId] and removes [fromId]. False when either is missing. */
+    suspend fun mergeExercise(fromId: String, toId: String): Boolean
     suspend fun deleteWorkout(workoutId: String)
     suspend fun getWorkoutById(id: String): Workout?
     suspend fun getLastWorkout(): Workout?

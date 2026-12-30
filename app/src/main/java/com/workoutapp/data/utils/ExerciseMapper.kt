@@ -26,6 +26,7 @@ object ExerciseMapper {
         ExerciseMapping("Decline Bench Press (Machine)", "Decline Bench Press (Machine)", listOf(MuscleGroup.CHEST), "Machine", WorkoutType.PUSH),
         ExerciseMapping("Decline Bench Press (Smith Machine)", "Decline Bench Press (Machine)", listOf(MuscleGroup.CHEST), "Machine", WorkoutType.PUSH),
         ExerciseMapping("Cable Fly", "Cable Crossover", listOf(MuscleGroup.CHEST), "Cable", WorkoutType.PUSH),
+        ExerciseMapping("Cable Fly Crossovers", "Cable Crossover", listOf(MuscleGroup.CHEST), "Cable", WorkoutType.PUSH),
         ExerciseMapping("Fly (Dumbbell)", "Fly (Dumbbell)", listOf(MuscleGroup.CHEST), "Dumbbell", WorkoutType.PUSH),
         ExerciseMapping("Incline Chest Fly (Dumbbell)", "Incline Chest Fly (Dumbbell)", listOf(MuscleGroup.CHEST), "Dumbbell", WorkoutType.PUSH),
         ExerciseMapping("Incline Chest Press (Machine)", "Incline Chest Press (Machine)", listOf(MuscleGroup.CHEST), "Machine", WorkoutType.PUSH),
@@ -44,6 +45,7 @@ object ExerciseMapper {
         ExerciseMapping("Chest Dip (Assisted)", "Chest Dip (Assisted)", listOf(MuscleGroup.CHEST), "Machine", WorkoutType.PUSH),
 
         // ── SHOULDER ─────────────────────────────────────────────────
+        ExerciseMapping("Arnold Press (Dumbbell)", "Arnold Press", listOf(MuscleGroup.SHOULDER), "Dumbbell", WorkoutType.PUSH),
         ExerciseMapping("Shoulder Press (Dumbbell)", "Dumbbell Shoulder Press", listOf(MuscleGroup.SHOULDER), "Dumbbell", WorkoutType.PUSH),
         ExerciseMapping("Overhead Press (Dumbbell)", "Dumbbell Shoulder Press", listOf(MuscleGroup.SHOULDER), "Dumbbell", WorkoutType.PUSH),
         ExerciseMapping("Overhead Press (Barbell)", "Barbell Shoulder Press", listOf(MuscleGroup.SHOULDER), "Barbell", WorkoutType.PUSH),
@@ -84,6 +86,7 @@ object ExerciseMapper {
         ExerciseMapping("Lat Pulldown - Close Grip (Cable)", "Lat Pulldown - Close Grip (Cable)", listOf(MuscleGroup.BACK), "Cable", WorkoutType.PULL),
         ExerciseMapping("Lat Pulldown (Machine)", "Lat Pulldown (Machine)", listOf(MuscleGroup.BACK), "Machine", WorkoutType.PULL),
         ExerciseMapping("Seated Row (Cable)", "Seated Cable Row", listOf(MuscleGroup.BACK), "Cable", WorkoutType.PULL),
+        ExerciseMapping("Seated Cable Row - V Grip (Cable)", "Seated Cable Row", listOf(MuscleGroup.BACK), "Cable", WorkoutType.PULL),
         ExerciseMapping("Seated Row (Machine)", "Seated Row (Machine)", listOf(MuscleGroup.BACK), "Machine", WorkoutType.PULL),
         ExerciseMapping("Iso-Lateral High Row (Machine)", "Iso-Lateral High Row (Machine)", listOf(MuscleGroup.BACK), "Machine", WorkoutType.PULL),
         ExerciseMapping("Iso-Lateral Row (Machine)", "Iso-Lateral Row (Machine)", listOf(MuscleGroup.BACK), "Machine", WorkoutType.PULL),
@@ -108,6 +111,8 @@ object ExerciseMapper {
         ExerciseMapping("Seated Incline Curl (Dumbbell)", "Seated Incline Curl (Dumbbell)", listOf(MuscleGroup.BICEP), "Dumbbell", WorkoutType.PULL),
 
         // ── LEGS ─────────────────────────────────────────────────────
+        ExerciseMapping("Bulgarian Split Squat (Dumbbell)", "Bulgarian Split Squat", listOf(MuscleGroup.LEGS), "Dumbbell", WorkoutType.PULL),
+        ExerciseMapping("Seated Leg Curl (Machine)", "Seated Leg Curl (Machine)", listOf(MuscleGroup.LEGS), "Machine", WorkoutType.PULL),
         ExerciseMapping("Squat (Barbell)", "Barbell Squat", listOf(MuscleGroup.LEGS), "Barbell", WorkoutType.PULL),
         ExerciseMapping("Squat (Dumbbell)", "Dumbbell Squat", listOf(MuscleGroup.LEGS), "Dumbbell", WorkoutType.PULL),
         ExerciseMapping("Front Squat", "Barbell Front Squat", listOf(MuscleGroup.LEGS), "Barbell", WorkoutType.PULL),
@@ -148,7 +153,10 @@ object ExerciseMapper {
         ExerciseMapping("Thruster (Kettlebell)", "Thruster (Kettlebell)", listOf(MuscleGroup.LEGS, MuscleGroup.SHOULDER), "Kettlebell", WorkoutType.PUSH),
 
         // ── CORE ─────────────────────────────────────────────────────
-        ExerciseMapping("Hanging Leg Raise", "Hanging Leg Raise", listOf(MuscleGroup.CORE), "Bodyweight", WorkoutType.PULL)
+        ExerciseMapping("Hanging Leg Raise", "Hanging Leg Raise", listOf(MuscleGroup.CORE), "Bodyweight", WorkoutType.PULL),
+        ExerciseMapping("Leg Raise Parallel Bars", "Hanging Leg Raise", listOf(MuscleGroup.CORE), "Bodyweight", WorkoutType.PULL),
+        ExerciseMapping("Sit Up", "Sit Up", listOf(MuscleGroup.CORE), "Bodyweight", WorkoutType.PULL),
+        ExerciseMapping("Crunch", "Crunch", listOf(MuscleGroup.CORE), "Bodyweight", WorkoutType.PULL)
     )
 
     fun getMappingForExercise(strongExerciseName: String): ExerciseMapping {

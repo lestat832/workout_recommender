@@ -173,6 +173,21 @@ class WorkoutRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun importWorkouts(workouts: List<Workout>, newExercises: List<Exercise>) =
+        workoutDao.importWorkouts(
+            newExercises.map {
+                ExerciseEntity(
+                    id = it.id, name = it.name, muscleGroups = it.muscleGroups, equipment = it.equipment, category = it.category,
+                    exerciseCategory = it.exerciseCategory, imageUrl = it.imageUrl, instructions = it.instructions,
+                    isUserCreated = true, createdAt = System.currentTimeMillis()
+                )
+            },
+            workouts.map { it.toEntity() },
+            workouts.flatMap { workout -> workout.exercises.map { it.toEntity(workout.id) } }
+        )
+
+    override suspend fun mergeExercise(fromId: String, toId: String): Boolean = workoutDao.mergeExercise(fromId, toId)
+
     override fun getAllWorkouts(): Flow<List<Workout>> {
         return workoutDao.getAllWorkouts().map { workouts ->
             workouts.map { it.toDomain(emptyList()) }

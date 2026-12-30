@@ -1,6 +1,7 @@
 package com.workoutapp.data.database.dao
 
 import androidx.room.*
+import com.workoutapp.data.database.entities.ExerciseEntity
 import com.workoutapp.data.database.entities.WorkoutEntity
 import com.workoutapp.data.database.entities.WorkoutExerciseEntity
 import com.workoutapp.domain.model.WorkoutStatus
@@ -34,6 +35,39 @@ interface WorkoutDao {
     suspend fun insertWorkoutWithExercises(workout: WorkoutEntity, exercises: List<WorkoutExerciseEntity>) {
         insertWorkout(workout)
         insertWorkoutExercises(exercises)
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMissingExercises(exercises: List<ExerciseEntity>)
+
+    /** All or nothing. A workout id that already exists aborts the whole import. */
+    @Transaction
+    suspend fun importWorkouts(
+        newExercises: List<ExerciseEntity>,
+        workouts: List<WorkoutEntity>,
+        entries: List<WorkoutExerciseEntity>
+    ) {
+        insertMissingExercises(newExercises)
+        workouts.forEach { insertWorkout(it) }
+        insertWorkoutExercises(entries)
+    }
+
+    @Query("SELECT COUNT(*) FROM exercises WHERE id IN (:ids)")
+    suspend fun countExercisesIn(ids: List<String>): Int
+
+    @Query("UPDATE workout_exercises SET exerciseId = :toId WHERE exerciseId = :fromId")
+    suspend fun moveExerciseHistory(fromId: String, toId: String)
+
+    @Query("DELETE FROM exercises WHERE id = :id AND isUserCreated = 1")
+    suspend fun deleteUserExercise(id: String)
+
+    /** Moves history to [toId] and removes [fromId]. False when either is missing, and then nothing changes. */
+    @Transaction
+    suspend fun mergeExercise(fromId: String, toId: String): Boolean {
+        if (countExercisesIn(listOf(fromId, toId)) != 2) return false
+        moveExerciseHistory(fromId, toId)
+        deleteUserExercise(fromId)
+        return true
     }
 
     /**

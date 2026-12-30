@@ -67,4 +67,31 @@ class SplitSquatHistoryTest {
         assertEquals(emptyList<String>(), SplitSquatHistory.rowsToMove(listOf(hevy(at(5, 9))), listOf(saved("a", at(5, 9), dumbbell))))
         assertEquals(emptyList<String>(), SplitSquatHistory.rowsToMove(listOf(hevy(at(5, 9), "Walking Lunge")), listOf(saved("a", at(5, 9)))))
     }
+
+    // The rows move first and the step is marked as done after, so it can run again on rows that already moved.
+    @Test fun `running again leaves an identical session of the next day alone`() {
+        val bundled = listOf(hevy(at(5, 9)))
+        val stored = listOf(saved("hevy", at(5, 9)), saved("next day", at(6, 9)))
+        assertEquals(listOf("hevy"), SplitSquatHistory.rowsToMove(bundled, stored))
+        val moved = listOf(saved("hevy", at(5, 9), dumbbell), saved("next day", at(6, 9)))
+        assertEquals(emptyList<String>(), SplitSquatHistory.rowsToMove(bundled, moved))
+    }
+
+    @Test fun `running again moves what the first run left behind`() {
+        val bundled = listOf(hevy(at(5, 9)), hevy(at(20, 9)))
+        val stored = listOf(saved("moved", at(5, 9), dumbbell), saved("left", at(20, 9)))
+        assertEquals(listOf("left"), SplitSquatHistory.rowsToMove(bundled, stored))
+    }
+
+    @Test fun `the whole workout decides between two equal squat sessions`() {
+        val row = HevyExerciseData("Bench Press", listOf(HevySetData(0, "normal", 135f, 5, null, null, null)))
+        val bundled = hevy(at(5, 9)).let { it.copy(exercises = it.exercises + row) }
+        val bench = WorkoutExercise("b", "w", Exercise("b", "Bench", listOf(MuscleGroup.CHEST), "Barbell", WorkoutType.PUSH), listOf(WorkoutSet(5, 135f, true)))
+        // Stored in another time zone, so the workout logged in the app is closer in time.
+        val hevyCopy = saved("hevy", at(6, 1)).let { it.copy(exercises = listOf(bench) + it.exercises) }
+        val logged = saved("logged", at(5, 10))
+        assertEquals(listOf("hevy"), SplitSquatHistory.rowsToMove(listOf(bundled), listOf(logged, hevyCopy)))
+        // Without a full match the squat row alone decides, as before.
+        assertEquals(listOf("logged"), SplitSquatHistory.rowsToMove(listOf(bundled), listOf(logged)))
+    }
 }

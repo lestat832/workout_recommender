@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.workoutapp.data.sync.StravaRestoreGuard
 import com.workoutapp.domain.usecase.ImportDebugDataUseCase
 import com.workoutapp.domain.usecase.InitializeDatabaseUseCase
 import com.workoutapp.domain.usecase.InitializeExercisesUseCase
@@ -26,10 +27,17 @@ class WorkoutApplication : Application(), Configuration.Provider {
     lateinit var initializeExercisesUseCase: InitializeExercisesUseCase
 
     @Inject
+    lateinit var stravaRestoreGuard: StravaRestoreGuard
+
+    @Inject
     lateinit var workerFactory: HiltWorkerFactory
 
     override fun onCreate() {
         super.onCreate()
+
+        // Activities and workers only start after onCreate returns, so no
+        // Strava sync can run before this has finished.
+        stravaRestoreGuard.run()
 
         // Initialize database with exercises
         CoroutineScope(Dispatchers.IO).launch {

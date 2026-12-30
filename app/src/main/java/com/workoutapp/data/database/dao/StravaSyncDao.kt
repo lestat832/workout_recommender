@@ -102,6 +102,13 @@ interface StravaSyncDao {
     suspend fun deleteCompletedBefore(beforeTimestamp: Long)
 
     /**
+     * Delete every entry that has not reached Strava. Includes IN_PROGRESS,
+     * because the worker puts stale ones back to PENDING.
+     */
+    @Query("DELETE FROM strava_sync_queue WHERE status != 'COMPLETED'")
+    suspend fun deleteUnfinished()
+
+    /**
      * Get count of pending syncs
      */
     @Query("SELECT COUNT(*) FROM strava_sync_queue WHERE status = 'PENDING'")

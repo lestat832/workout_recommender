@@ -8,6 +8,8 @@ import com.workoutapp.data.database.HomeGymCatalogSeeder
 import com.workoutapp.data.database.HomeGymMovementCatalog
 import com.workoutapp.data.database.LmuLegCatalog
 import com.workoutapp.data.repository.ExerciseRepositoryImpl
+import com.workoutapp.domain.model.Gym
+import com.workoutapp.domain.model.GymWorkoutStyle
 import com.workoutapp.domain.model.Set
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutExercise
@@ -442,7 +444,7 @@ class InitializeExercisesUseCase @Inject constructor(
             }
 
             safeRun(KEY_HOME_GYM_EQUIPMENT_PLYO_BOX_ADDED) {
-                val homeGym = gymRepository.getAllGyms().firstOrNull { it.name == "Home Gym" }
+                val homeGym = gymRepository.getAllGyms().builtInHomeGym()
                 if (homeGym != null && "Plyo Box" !in homeGym.equipmentList) {
                     val updated = homeGym.equipmentList + "Plyo Box"
                     gymRepository.updateGym(homeGym.copy(equipmentList = updated))
@@ -450,7 +452,7 @@ class InitializeExercisesUseCase @Inject constructor(
             }
 
             safeRun(KEY_HOME_GYM_EQUIPMENT_PROFILE_EXPANDED) {
-                val homeGym = gymRepository.getAllGyms().firstOrNull { it.name == "Home Gym" }
+                val homeGym = gymRepository.getAllGyms().builtInHomeGym()
                 if (homeGym != null) {
                     val required = listOf("Pull-Up Bar", "Plyo Box")
                     val missing = required.filterNot { it in homeGym.equipmentList }
@@ -1027,54 +1029,21 @@ class InitializeExercisesUseCase @Inject constructor(
      * workout already exists on 04/22 at Home Gym, we skip insertion so
      * current devices don't end up with a visible duplicate in Pack History.
      */
-    private suspend fun seedHomeGymAmrap20260422() {
-        val homeGym = gymRepository.getAllGyms().firstOrNull { it.name == "Home Gym" } ?: return
-
-        val date = Calendar.getInstance().apply {
-            set(2026, 3, 22, 5, 0, 0) // April 22 2026, 5:00am
-            set(Calendar.MILLISECOND, 0)
-        }.time
-
-        // Skip if the live AMRAP on this date is already persisted. Prevents
-        // a user-visible duplicate Pack History row on existing installs. On
-        // a fresh install (post-uninstall), this query returns empty and the
-        // seed runs as intended.
-        if (workoutRepository.hasConditioningWorkoutOn(homeGym.id, WorkoutFormat.AMRAP, date)) return
-
-        val exerciseIds = listOf(
-            "custom_bag_rounds",
-            "custom_pair_db_squat",
-            "custom_plank"
-        )
-        val resolved = exerciseIds.mapNotNull { exerciseRepository.getExerciseById(it) }
-        if (resolved.size != exerciseIds.size) return
-
-        val prescriptions = listOf("40s freestyle", "× 6-8", "20-30 sec")
-
-        val workoutId = "home_gym_seed_amrap_20260422"
-        val workout = Workout(
-            id = workoutId,
-            date = date,
-            type = WorkoutType.PULL,
-            status = WorkoutStatus.COMPLETED,
-            gymId = homeGym.id,
-            format = WorkoutFormat.AMRAP,
-            durationMinutes = 15,
-            completedRounds = 5
-        )
-        val exercises = resolved.mapIndexed { index, exercise ->
-            WorkoutExercise(
-                id = UUID.randomUUID().toString(),
-                workoutId = workoutId,
-                exercise = exercise,
-                sets = listOf(Set(reps = 0, weight = 0f, completed = true)),
-                prescription = prescriptions[index]
+    private suspend fun seedHomeGymAmrap20260422() = seedHomeGymAmrap(
+        AmrapSeed(
+            workoutId = "home_gym_seed_amrap_20260422",
+            date = Calendar.getInstance().apply {
+                set(2026, 3, 22, 5, 0, 0) // April 22 2026, 5:00am
+                set(Calendar.MILLISECOND, 0)
+            }.time,
+            rounds = 5,
+            stations = listOf(
+                "custom_bag_rounds" to "40s freestyle",
+                "custom_pair_db_squat" to "× 6-8",
+                "custom_plank" to "20-30 sec"
             )
-        }
-        workoutRepository.createWorkoutWithExercises(workout.copy(exercises = exercises))
-
-        profileComputerUseCase.recomputeFullProfile()
-    }
+        )
+    )
 
     /**
      * Seeds the 2026-04-27 Home Gym AMRAP from that day's session:
@@ -1085,50 +1054,32 @@ class InitializeExercisesUseCase @Inject constructor(
      * exists on this date at Home Gym, skip insertion to avoid duplicate
      * Pack History rows on existing installs.
      */
-    private suspend fun seedHomeGymAmrap20260427() {
-        val homeGym = gymRepository.getAllGyms().firstOrNull { it.name == "Home Gym" } ?: return
-
-        val date = Calendar.getInstance().apply {
-            set(2026, 3, 27, 5, 0, 0) // April 27 2026, 5:00am
-            set(Calendar.MILLISECOND, 0)
-        }.time
-
-        if (workoutRepository.hasConditioningWorkoutOn(homeGym.id, WorkoutFormat.AMRAP, date)) return
-
-        val exerciseIds = listOf(
-            "custom_wall_ball_squats",
-            "custom_atomic_pushup_sliders",
-            "custom_pull_up",
-            "custom_ab_wheel_rollout"
-        )
-        val resolved = exerciseIds.mapNotNull { exerciseRepository.getExerciseById(it) }
-        if (resolved.size != exerciseIds.size) return
-
-        val prescriptions = listOf("× 10", "× 10", "× 5", "× 10")
-
-        val workoutId = "home_gym_seed_amrap_20260427"
-        val workout = Workout(
-            id = workoutId,
-            date = date,
-            type = WorkoutType.PULL,
-            status = WorkoutStatus.COMPLETED,
-            gymId = homeGym.id,
-            format = WorkoutFormat.AMRAP,
-            durationMinutes = 15,
-            completedRounds = 5
-        )
-        val exercises = resolved.mapIndexed { index, exercise ->
-            WorkoutExercise(
-                id = UUID.randomUUID().toString(),
-                workoutId = workoutId,
-                exercise = exercise,
-                sets = listOf(Set(reps = 0, weight = 0f, completed = true)),
-                prescription = prescriptions[index]
+    private suspend fun seedHomeGymAmrap20260427() = seedHomeGymAmrap(
+        AmrapSeed(
+            workoutId = "home_gym_seed_amrap_20260427",
+            date = Calendar.getInstance().apply {
+                set(2026, 3, 27, 5, 0, 0) // April 27 2026, 5:00am
+                set(Calendar.MILLISECOND, 0)
+            }.time,
+            rounds = 5,
+            stations = listOf(
+                "custom_wall_ball_squats" to "× 10",
+                "custom_atomic_pushup_sliders" to "× 10",
+                "custom_pull_up" to "× 5",
+                "custom_ab_wheel_rollout" to "× 10"
             )
-        }
-        workoutRepository.createWorkoutWithExercises(workout.copy(exercises = exercises))
+        )
+    )
 
-        profileComputerUseCase.recomputeFullProfile()
+    private suspend fun seedHomeGymAmrap(seed: AmrapSeed) {
+        val homeGym = gymRepository.getAllGyms().firstOrNull { it.name == "Home Gym" } ?: return
+        seedAmrap(
+            seed = seed,
+            gymId = homeGym.id,
+            workoutRepository = workoutRepository,
+            findExercise = { exerciseRepository.getExerciseById(it) },
+            rebuildProfile = { profileComputerUseCase.recomputeFullProfile() }
+        )
     }
 
     /**
@@ -1162,3 +1113,7 @@ class InitializeExercisesUseCase @Inject constructor(
             .apply()
     }
 }
+
+/** The conditioning gym the app ships with. A gym the user made can share its name. */
+internal fun List<Gym>.builtInHomeGym(): Gym? =
+    firstOrNull { it.name == "Home Gym" && it.workoutStyle == GymWorkoutStyle.CONDITIONING }

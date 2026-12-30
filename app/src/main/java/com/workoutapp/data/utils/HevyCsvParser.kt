@@ -1,8 +1,10 @@
 package com.workoutapp.data.utils
 
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 data class HevyWorkoutData(
     val title: String,
@@ -62,8 +64,17 @@ object HevyCsvParser {
     }
 
     private fun parseSession(rows: List<Row>, dates: SimpleDateFormat, weightColumn: Int, toPounds: Float): HevyWorkoutData {
-        fun date(row: Row, column: String): Date =
-            runCatching { dates.parse(row.text(column)) }.getOrNull() ?: unreadable(row.index)
+        fun date(row: Row, column: String): Date {
+            val text = row.text(column)
+            // The strict check runs in UTC, which has no clock changes, so it only judges the text itself.
+            val strict = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val position = ParsePosition(0)
+            if (strict.parse(text, position) == null || position.index != text.length) unreadable(row.index)
+            return runCatching { dates.parse(text) }.getOrNull() ?: unreadable(row.index)
+        }
 
         val start = date(rows.first(), "start_time")
         val end = date(rows.first(), "end_time")

@@ -84,7 +84,7 @@ private fun Preview(plan: HevyImportPlan, chosen: List<String>, onToggle: (Strin
             ) {
                 Checkbox(incoming.id in chosen, onCheckedChange = null)
                 Text(
-                    "${day(incoming, "MMM d, h:mm a")}: ${incoming.exercises.joinToString(", ") { it.exercise.name }}",
+                    "${day(incoming, "MMM d, yyyy, h:mm a")}: ${incoming.exercises.joinToString(", ") { it.exercise.name }}",
                     Modifier.padding(start = 12.dp)
                 )
             }

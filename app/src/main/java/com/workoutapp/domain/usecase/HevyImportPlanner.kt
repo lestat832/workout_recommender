@@ -43,16 +43,33 @@ object HevyImportPlanner {
             alreadyHere++
             return true
         }
+        // Two workouts that start in the same minute still need different ids.
+        val seen = mutableMapOf<Long, Int>()
+        val built = incoming.map { hevy ->
+            val n = seen.merge(hevy.startTime.time / 60000, 1, Int::plus)!!
+            hevy.toWorkout(resolver, gymId, if (n == 1) "" else "_$n")
+        }
         // Exact start times claim their stored copy first, so a look-alike can't take it.
-        val rest = incoming.sortedBy { it.startTime }.map { it.toWorkout(resolver, gymId) }
-            .filterNot { workout -> claim { it.minute == workout.minute } }
-        for (workout in rest) {
-            if (claim { near(it, workout) && it.setsByExercise() == workout.setsByExercise() }) continue
+        val afterMinutes = built.sortedBy { it.date }.filterNot { workout -> claim { it.minute == workout.minute } }
+        // Identical sets claim the closest pair first, so a shifted copy can't take another day's twin.
+        val pairs = afterMinutes.flatMap { w ->
+            unclaimed.filter { it.status == WorkoutStatus.COMPLETED && near(it, w) && provesIdentity(w) && it.setsByExercise() == w.setsByExercise() }
+                .map { Triple(w, it, abs(it.date.time - w.date.time)) }
+        }.sortedBy { it.third }
+        val matched = mutableSetOf<Workout>()
+        val used = mutableSetOf<Workout>()
+        for ((w, s, _) in pairs) {
+            if (w in matched || s in used) continue
+            matched += w; used += s
+            unclaimed.remove(s)
+            alreadyHere++
+        }
+        for (workout in afterMinutes.filterNot { it in matched }) {
             val ids = workout.exercises.map { it.exercise.id }
             val lookAlike = stored.firstOrNull { other ->
                 (sameDay(other.date, workout.date) && other.exercises.any { it.exercise.id in ids }) ||
                     // Same numbers under other exercises: probably one lift stored under two names, so ask.
-                    (near(other, workout) && other.allSets().isNotEmpty() && other.allSets() == workout.allSets())
+                    (near(other, workout) && provesIdentity(workout) && other.allSets().isNotEmpty() && other.allSets() == workout.allSets())
             }
             if (lookAlike != null) similar += SimilarWorkout(workout, lookAlike) else fresh += workout
         }
@@ -60,6 +77,9 @@ object HevyImportPlanner {
     }
 
     private val Workout.minute get() = date.time / 60000
+
+    /** Timed work is logged as 0 lb x 0 reps, so identical sets say nothing about which day it was. */
+    private fun provesIdentity(workout: Workout) = workout.allSets().let { sets -> sets.isNotEmpty() && sets.any { it != (0 to 0) } }
 
     private fun near(a: Workout, b: Workout) = abs(a.date.time - b.date.time) <= SAME_SETS_WINDOW_MS
 
@@ -76,8 +96,8 @@ object HevyImportPlanner {
         return key(a) == key(b)
     }
 
-    private fun HevyWorkoutData.toWorkout(resolver: Resolver, gymId: Long): Workout {
-        val id = "hevy_w_${startTime.time / 60000}"
+    private fun HevyWorkoutData.toWorkout(resolver: Resolver, gymId: Long, suffix: String): Workout {
+        val id = "hevy_w_${startTime.time / 60000}$suffix"
         val entries = exercises.map { resolver.resolve(it.name) to it.sets }
             .groupBy({ it.first.id }, { it })
             .values.mapIndexed { index, group ->

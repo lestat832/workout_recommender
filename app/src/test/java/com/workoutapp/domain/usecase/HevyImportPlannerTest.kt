@@ -139,4 +139,45 @@ class HevyImportPlannerTest {
         assertEquals(plan(hevy(at(5, 17))).fresh.single().id, plan(hevy(at(5, 17))).fresh.single().id)
         assertTrue(plan(hevy(at(5, 17))).fresh.single().id.startsWith("hevy_w_"))
     }
+
+    @Test fun `a shifted copy claims its closest day, not another day's twin`() {
+        val result = HevyImportPlanner.plan(listOf(hevy(at(5, 9)), hevy(at(6, 9))), listOf(saved(at(6, 7))), catalog, 7L)
+        assertEquals(1, result.alreadyHere)
+        assertEquals(at(5, 9), result.similar.single().incoming.date)
+    }
+
+    @Test fun `two identical days shifted by hours are both already here, whatever the stored order`() {
+        val stored = listOf(saved(at(6, 7)), saved(at(5, 7)))
+        val result = HevyImportPlanner.plan(listOf(hevy(at(5, 10)), hevy(at(6, 10))), stored, catalog, 7L)
+        assertEquals(2, result.alreadyHere)
+        assertTrue(result.fresh.isEmpty() && result.similar.isEmpty())
+    }
+
+    @Test fun `the same sets 25 hours apart are already here and 27 hours apart are new`() {
+        assertEquals(1, plan(hevy(at(6, 8)), saved(at(5, 7))).alreadyHere)
+        assertEquals(1, plan(hevy(at(6, 10)), saved(at(5, 7))).fresh.size)
+    }
+
+    @Test fun `a look-alike listed first cannot take the exact match`() {
+        val lookAlike = saved(at(5, 7), sets = arrayOf(50f to 3))
+        val exact = saved(at(5, 17))
+        val result = plan(hevy(at(5, 17)), lookAlike, exact)
+        assertEquals(1, result.alreadyHere)
+        assertTrue(result.similar.isEmpty())
+    }
+
+    @Test fun `timed work with identical zero sets is not proof, so it asks`() {
+        val timed = arrayOf(0f to 0)
+        val result = plan(hevy(at(5, 17), "Bench Press (Barbell)", *timed), saved(at(5, 7), sets = timed))
+        assertEquals(0, result.alreadyHere)
+        assertEquals(1, result.similar.size)
+    }
+
+    @Test fun `two workouts starting in the same minute get different stable ids`() {
+        val both = listOf(hevy(at(5, 9)), hevy(at(5, 9)))
+        val ids = HevyImportPlanner.plan(both, emptyList(), catalog, 7L).fresh.map { it.id }
+        assertEquals(2, ids.distinct().size)
+        assertTrue(ids.any { it.endsWith("_2") })
+        assertEquals(ids, HevyImportPlanner.plan(both, emptyList(), catalog, 7L).fresh.map { it.id })
+    }
 }

@@ -52,6 +52,24 @@ class HevyCsvParserTest {
         assertThrows(HevyFormatException::class.java) { HevyCsvParser.parseCsvContent("$header\n${row("Test Press", 0, "heavy", "8")}") }
     }
 
+    @Test fun `a date that does not exist or has trailing text is refused`() {
+        listOf("32 Jan 2026, 09:00", "30 Feb 2026, 09:00", "2 Jan 2026, 09:00 PM", "2 Jan 2026, 25:00").forEach { bad ->
+            val csv = "$header\n${row("Test Press", 0, "100", "8").replace("2 Jan 2026, 09:00", bad)}"
+            assertThrows(bad, HevyFormatException::class.java) { HevyCsvParser.parseCsvContent(csv) }
+        }
+    }
+
+    @Test fun `a time inside a clock change gap is still accepted`() {
+        val saved = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+            val csv = "$header\n${row("Test Press", 0, "100", "8").replace("2 Jan 2026, 09:00", "8 Mar 2026, 02:30")}"
+            assertEquals(1, HevyCsvParser.parseCsvContent(csv).size)
+        } finally {
+            java.util.TimeZone.setDefault(saved)
+        }
+    }
+
     @Test fun `the export bundled with the app still parses in full`() {
         val workouts = HevyCsvParser.parseCsvContent(File("src/main/res/raw/hevy_export.csv").readText())
         assertEquals(201, workouts.size)

@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -59,7 +60,7 @@ fun PanelButton(
     ) {
         val color = if (selected) Ink else TextPrimary
         if (icon != null) Icon(icon, null, Modifier.padding(end = 8.dp).size(20.dp), tint = color)
-        Text(text, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = color, textAlign = TextAlign.Center, maxLines = 2)
     }
 }
 

@@ -92,6 +92,19 @@ fun setText(exercise: WorkoutExercise, set: WorkoutSet): String = when {
     else -> if (set.reps == 1) "1 rep" else "${set.reps} reps"
 }
 
+/** Parts of the screen that are scrolled to. On a small phone the whole current set does not fit above the keyboard. */
+@OptIn(ExperimentalFoundationApi::class)
+private class ScrollTargets {
+    /** The current set, or the reps-in-reserve question after the last one. */
+    val card = BringIntoViewRequester()
+    val numbersAndButton = BringIntoViewRequester()
+    val numbers = BringIntoViewRequester()
+
+    suspend fun show(typing: Boolean) {
+        if (typing) { numbersAndButton.bringIntoView(); numbers.bringIntoView() } else card.bringIntoView()
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ColumnScope.StrengthSessionContent(state: WorkoutUiState, actions: SessionActions) {
@@ -99,9 +112,9 @@ fun ColumnScope.StrengthSessionContent(state: WorkoutUiState, actions: SessionAc
     val current = state.currentSetIndex
     val next = state.exercises.firstOrNull { it.id != active.id && SetFlow.currentIndex(it.sets) >= 0 }
 
-    // Keeps what needs an answer on screen: the current set, or the reps-in-reserve question after the last one.
+    // Keeps what needs an answer on screen.
     val list = rememberLazyListState()
-    val focal = remember { BringIntoViewRequester() }
+    val targets = remember { ScrollTargets() }
     var shownExercise by remember { mutableStateOf(active.id) }
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
     LaunchedEffect(active.id, current, keyboard) {
@@ -109,7 +122,7 @@ fun ColumnScope.StrengthSessionContent(state: WorkoutUiState, actions: SessionAc
             shownExercise = active.id
             list.scrollToItem(0)
         }
-        focal.bringIntoView()
+        targets.show(typing = keyboard > 0)
     }
 
     LazyColumn(
@@ -127,7 +140,7 @@ fun ColumnScope.StrengthSessionContent(state: WorkoutUiState, actions: SessionAc
         if (!state.fatigueWarning.isNullOrBlank()) item { FatigueWarningCaption(state.fatigueWarning) }
         item(key = "heading-${active.id}") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                FitDisplayText(if (current < 0) "${active.exercise.name} done" else active.exercise.name, 50.sp, Modifier.weight(1f))
+                FitDisplayText(if (current < 0) "${active.exercise.name} done" else active.exercise.name, 50.sp, Modifier.weight(1f), min = 20.sp)
                 if (current >= 0) {
                     WolfIconButton(R.drawable.ic_shuffle, "Swap exercise", { actions.swap(active.id) }, TextMuted)
                     WolfIconButton(R.drawable.ic_trash, "Remove exercise", { actions.removeExercise(active) }, TextMuted)
@@ -144,7 +157,7 @@ fun ColumnScope.StrengthSessionContent(state: WorkoutUiState, actions: SessionAc
                     if (index == current) {
                         // A swap keeps the row's id, so the exercise itself is part of the key.
                         key(active.exercise.id, index) {
-                            CurrentSet(state, active, index, set, actions, Modifier.bringIntoViewRequester(focal))
+                            CurrentSet(state, active, index, set, actions, targets)
                         }
                     } else {
                         SetRow(setLabel(state, active, index), setText(active, set), set.completed, dim = set.completed && current >= 0) {
@@ -152,13 +165,13 @@ fun ColumnScope.StrengthSessionContent(state: WorkoutUiState, actions: SessionAc
                         }
                     }
                 }
-                if (current < 0) ReservePicker(active.rir, Modifier.padding(top = 16.dp).bringIntoViewRequester(focal)) { actions.rir(active.id, it) }
+                if (current < 0) ReservePicker(active.rir, Modifier.padding(top = 16.dp).bringIntoViewRequester(targets.card)) { actions.rir(active.id, it) }
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PanelButton("Add set", { actions.addSet(active.id) }, Modifier.weight(1f), container = NightSurface, icon = Icons.Default.Add)
-                PanelButton("Add exercise", actions.addExercise, Modifier.weight(1f), container = NightSurface, icon = Icons.Default.Add)
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PanelButton("Add set", { actions.addSet(active.id) }, Modifier.weight(1f).fillMaxHeight(), container = NightSurface, icon = Icons.Default.Add)
+                PanelButton("Add exercise", actions.addExercise, Modifier.weight(1f).fillMaxHeight(), container = NightSurface, icon = Icons.Default.Add)
             }
         }
         items(state.exercises.filter { it.id != active.id }, key = { it.id }) { ex -> OtherExercise(ex) { actions.open(ex.id) } }
@@ -172,9 +185,10 @@ fun ColumnScope.StrengthSessionContent(state: WorkoutUiState, actions: SessionAc
     }
     if (current < 0) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (next != null) {
+            // Sideways the question above needs this room.
+            if (next != null && LocalConfiguration.current.screenHeightDp >= 480) {
                 Text("Next", color = TextMuted, style = MaterialTheme.typography.labelMedium)
-                FitDisplayText(next.exercise.name, 36.sp, maxLines = 1, min = 22.sp)
+                FitDisplayText(next.exercise.name, 36.sp, maxLines = 1, min = 16.sp)
             }
             WolfButton(
                 if (next != null) "Next exercise" else "Complete hunt",
@@ -198,15 +212,16 @@ private fun SetRow(label: String, text: String, completed: Boolean, dim: Boolean
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CurrentSet(
-    state: WorkoutUiState, exercise: WorkoutExercise, index: Int, set: WorkoutSet, actions: SessionActions, modifier: Modifier
+    state: WorkoutUiState, exercise: WorkoutExercise, index: Int, set: WorkoutSet, actions: SessionActions, targets: ScrollTargets
 ) {
     val focus = LocalFocusManager.current
     // Logging 0 lb on a loaded lift would teach the app that it is a bodyweight move.
     val needsWeight = set.weight == 0f && isLoadedLift(exercise.exercise.equipment)
     Column(
-        modifier.fillMaxWidth().padding(vertical = 12.dp).background(NightSurface).padding(16.dp, 6.dp, 16.dp, 16.dp),
+        Modifier.bringIntoViewRequester(targets.card).fillMaxWidth().padding(vertical = 12.dp).background(NightSurface).padding(16.dp, 6.dp, 16.dp, 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Room for the Remove button. The numbers bring their own space above them.
@@ -215,15 +230,17 @@ private fun CurrentSet(
             // The next set takes this one's place, so a half-typed number must not stay on screen.
             if (exercise.sets.size > 1 && !set.completed) QuietButton("Remove", { focus.clearFocus(); actions.removeSet(exercise.id, index) })
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Stepper("Weight", "lb", set.weight, 5f, true, Modifier.weight(1f)) { actions.update(exercise.id, index, set.reps, it) }
-            Stepper("Reps", "reps", set.reps.toFloat(), 1f, false, Modifier.weight(1f)) { actions.update(exercise.id, index, it.toInt(), set.weight) }
+        Column(Modifier.bringIntoViewRequester(targets.numbersAndButton), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.bringIntoViewRequester(targets.numbers), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Stepper("Weight", "lb", set.weight, 5f, true, Modifier.weight(1f)) { actions.update(exercise.id, index, set.reps, it) }
+                Stepper("Reps", "reps", set.reps.toFloat(), 1f, false, Modifier.weight(1f)) { actions.update(exercise.id, index, it.toInt(), set.weight) }
+            }
+            WolfButton(
+                if (set.completed) "Save set" else "Finish set",
+                { focus.clearFocus(); if (set.completed) actions.doneFixing() else actions.finish(exercise.id, index) },
+                Modifier.fillMaxWidth(), enabled = set.reps > 0 && !needsWeight
+            )
         }
-        WolfButton(
-            if (set.completed) "Save set" else "Finish set",
-            { focus.clearFocus(); if (set.completed) actions.doneFixing() else actions.finish(exercise.id, index) },
-            Modifier.fillMaxWidth(), enabled = set.reps > 0 && !needsWeight
-        )
         if (needsWeight) Text("Enter the weight you used", color = TextMuted, style = MaterialTheme.typography.bodySmall)
     }
 }

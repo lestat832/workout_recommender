@@ -52,7 +52,6 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
         // a pace-yourself slog.
         const val AMRAP_DURATION_MINUTES = 15
         private const val MAX_RETRIES = 5
-        private const val MAX_TRX_PER_SESSION = 2
         private const val EMOM_CARDIO_VARIANT_CHANCE = 0.35
         private val EMOM_CARDIO_IDS = setOf(
             "custom_row_200_400m",
@@ -313,17 +312,6 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
             else -> null
         }
     }
-
-    /**
-     * Identifies "Heavy DB" movements by their stable id prefix. These are
-     * the four one-DB heavy compound lifts (goblet squat, lunge, row, push
-     * press) that load the session hardest and are capped at one per EMOM.
-     */
-    private fun HomeGymMovementCatalog.Movement.isHeavy(): Boolean =
-        id.startsWith("custom_heavy_")
-
-    private fun HomeGymMovementCatalog.Movement.isTrx(): Boolean =
-        equipment == "Suspension Trainer"
 
     private fun chooseTemplate(format: WorkoutFormat): TemplateFamily {
         val pool = when (format) {

@@ -20,6 +20,7 @@ import com.workoutapp.data.database.HomeGymMovementCatalog
 import com.workoutapp.data.sync.StravaSyncManager
 import com.workoutapp.domain.repository.ExerciseRepository
 import com.workoutapp.domain.usecase.RepPrescriber
+import com.workoutapp.domain.usecase.StationSwap
 import android.util.Log
 import com.workoutapp.domain.model.CompletedWorkoutSummary
 import com.workoutapp.domain.usecase.FatigueAwareness
@@ -170,8 +171,13 @@ class ConditioningWorkoutViewModel @Inject constructor(
 
     fun shuffleExercise(exerciseId: String) {
         viewModelScope.launch {
-            val current = _uiState.value.exercises.find { it.id == exerciseId } ?: return@launch
-            val movement = HomeGymMovementCatalog.byId(current.exercise.id) ?: return@launch
+            val index = _uiState.value.exercises.indexOfFirst { it.id == exerciseId }
+            if (index < 0) return@launch
+            val current = _uiState.value.exercises[index]
+            val stations = _uiState.value.exercises.map {
+                HomeGymMovementCatalog.byId(it.exercise.id) ?: return@launch
+            }
+            val movement = stations[index]
 
             val byBucket = HomeGymMovementCatalog.byBucket()
             val pool = when {
@@ -182,19 +188,12 @@ class ConditioningWorkoutViewModel @Inject constructor(
                 else -> byBucket[movement.bucket].orEmpty()
             }
 
-            val currentIds = _uiState.value.exercises.map { it.exercise.id }.toSet()
-            val trxCount = _uiState.value.exercises.count { it.exercise.equipment == "Suspension Trainer" }
-
-            val candidatesBeforeCooldown = pool.filter { m ->
-                m.id !in currentIds &&
-                    (trxCount < 2 || m.equipment != "Suspension Trainer")
-            }
-            val candidates = candidatesBeforeCooldown
+            val candidates = StationSwap.candidates(stations, index, pool, _uiState.value.format)
 
             if (com.workoutapp.BuildConfig.DEBUG) {
                 android.util.Log.d("FortisLupus",
                     "shuffle-conditioning pool=${pool.size} " +
-                        "afterCurrentAndTrx=${candidates.size}")
+                        "afterLimits=${candidates.size}")
             }
 
             if (candidates.isEmpty()) return@launch
@@ -313,7 +312,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
                 "Every minute on the minute for $duration minutes. " +
                     "$stations stations, $rounds rounds each. " +
                     "Work for 40-45 seconds, rest the remainder. " +
-                    "Follows legs \u2192 pull \u2192 push \u2192 core sequencing " +
+                    "Each station shifts the focus " +
                     "to spread the load across muscle groups and keep transitions smooth."
             }
             WorkoutFormat.AMRAP -> {

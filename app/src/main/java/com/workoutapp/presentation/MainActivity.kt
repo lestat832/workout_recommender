@@ -39,6 +39,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 
+private const val WORKOUT_ROUTE = "workout/{gymId}?type={type}"
+
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val intentData = mutableStateOf<Intent?>(null)
@@ -147,7 +149,7 @@ fun WorkoutNavigation(
         }
 
         composable(
-            route = "workout/{gymId}?type={type}",
+            route = WORKOUT_ROUTE,
             arguments = listOf(
                 navArgument("gymId") { type = NavType.LongType },
                 navArgument("type") {
@@ -202,19 +204,29 @@ fun WorkoutNavigation(
 
             // The workout below this screen. Handing it over as a saved callback crashed the app
             // as soon as Android saved the screen's state, for example on pressing Home.
-            val workoutEntry = remember(backStackEntry) { navController.previousBackStackEntry }
-            val workoutViewModel: WorkoutViewModel? = workoutEntry?.let { hiltViewModel(it) }
+            // Only the workout's own entry will do: anywhere else a second view model would start,
+            // and store, a workout nobody asked for.
+            val workoutEntry = remember(backStackEntry) {
+                navController.previousBackStackEntry?.takeIf { it.destination.route == WORKOUT_ROUTE }
+            }
+            // This screen still takes taps while it fades out. Only the first one may leave it, or
+            // the workout below would be closed too.
+            val leave = {
+                navController.currentBackStackEntry?.id == backStackEntry.id && navController.popBackStack()
+            }
+            if (workoutEntry == null) {
+                LaunchedEffect(Unit) { leave() }
+                return@composable
+            }
+            val workoutViewModel: WorkoutViewModel = hiltViewModel(workoutEntry)
 
             AddExerciseScreen(
                 workoutType = workoutType,
                 currentExerciseIds = currentExerciseIds,
                 onExerciseSelected = { exercise ->
-                    workoutViewModel?.addExerciseToWorkout(exercise)
-                    navController.popBackStack()
+                    if (leave()) workoutViewModel.addExerciseToWorkout(exercise)
                 },
-                onNavigateBack = {
-                    navController.popBackStack()
-                },
+                onNavigateBack = { leave() },
                 onNavigateToCreateExercise = {
                     navController.navigate("createExercise")
                 }

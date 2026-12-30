@@ -3,18 +3,21 @@ package com.workoutapp.domain.repository
 import com.workoutapp.domain.model.CompletedWorkoutSummary
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutExercise
+import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.model.WorkoutStatus
 import kotlinx.coroutines.flow.Flow
 import java.util.Date
 
 interface WorkoutRepository {
     suspend fun createWorkout(workout: Workout): String
+    suspend fun createWorkoutWithExercises(workout: Workout)
     suspend fun updateWorkout(workout: Workout)
     suspend fun deleteWorkout(workoutId: String)
     suspend fun getWorkoutById(id: String): Workout?
     suspend fun getLastWorkout(): Workout?
     suspend fun getLastCompletedWorkoutByGym(gymId: Long): Workout?
     suspend fun getConditioningWorkoutsInMonth(gymId: Long): List<Workout>
+    suspend fun hasConditioningWorkoutOn(gymId: Long, format: WorkoutFormat, day: Date): Boolean
     fun getWorkoutsByStatus(status: WorkoutStatus): Flow<List<Workout>>
     suspend fun addExerciseToWorkout(workoutId: String, exercise: WorkoutExercise)
     suspend fun replaceExercisesForWorkout(workoutId: String, exercises: List<WorkoutExercise>)

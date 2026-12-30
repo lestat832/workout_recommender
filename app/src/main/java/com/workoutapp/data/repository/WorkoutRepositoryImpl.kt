@@ -18,32 +18,15 @@ class WorkoutRepositoryImpl @Inject constructor(
 ) : WorkoutRepository {
 
     override suspend fun createWorkout(workout: Workout): String {
-        val workoutEntity = WorkoutEntity(
-            id = workout.id,
-            date = workout.date,
-            type = workout.type,
-            status = workout.status,
-            gymId = workout.gymId,
-            format = workout.format,
-            durationMinutes = workout.durationMinutes,
-            completedRounds = workout.completedRounds
-        )
-        workoutDao.insertWorkout(workoutEntity)
+        workoutDao.insertWorkout(workout.toEntity())
         return workout.id
     }
 
+    override suspend fun createWorkoutWithExercises(workout: Workout) =
+        workoutDao.insertWorkoutWithExercises(workout.toEntity(), workout.exercises.map { it.toEntity(workout.id) })
+
     override suspend fun updateWorkout(workout: Workout) {
-        val workoutEntity = WorkoutEntity(
-            id = workout.id,
-            date = workout.date,
-            type = workout.type,
-            status = workout.status,
-            gymId = workout.gymId,
-            format = workout.format,
-            durationMinutes = workout.durationMinutes,
-            completedRounds = workout.completedRounds
-        )
-        workoutDao.updateWorkout(workoutEntity)
+        workoutDao.updateWorkout(workout.toEntity())
     }
 
     override suspend fun deleteWorkout(workoutId: String) {
@@ -94,6 +77,19 @@ class WorkoutRepositoryImpl @Inject constructor(
         val monthEnd = cal.time
         val entities = workoutDao.getConditioningWorkoutsInRange(gymId, monthStart, monthEnd)
         return entities.mapNotNull { getWorkoutById(it.id) }
+    }
+
+    override suspend fun hasConditioningWorkoutOn(gymId: Long, format: WorkoutFormat, day: Date): Boolean {
+        val cal = Calendar.getInstance().apply {
+            time = day
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val start = cal.time
+        cal.add(Calendar.DAY_OF_YEAR, 1)
+        return workoutDao.getConditioningWorkoutsInRange(gymId, start, cal.time).any { it.format == format }
     }
 
     override fun getWorkoutsByStatus(status: WorkoutStatus): Flow<List<Workout>> {
@@ -242,3 +238,23 @@ class WorkoutRepositoryImpl @Inject constructor(
         isUserCreated = isUserCreated
     )
 }
+
+internal fun Workout.toEntity() = WorkoutEntity(
+    id = id,
+    date = date,
+    type = type,
+    status = status,
+    gymId = gymId,
+    format = format,
+    durationMinutes = durationMinutes,
+    completedRounds = completedRounds
+)
+
+internal fun WorkoutExercise.toEntity(workoutId: String = this.workoutId) = WorkoutExerciseEntity(
+    id = id,
+    workoutId = workoutId,
+    exerciseId = exercise.id,
+    sets = sets,
+    prescription = prescription,
+    rir = rir
+)

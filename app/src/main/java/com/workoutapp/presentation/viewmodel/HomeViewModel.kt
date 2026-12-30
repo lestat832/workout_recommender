@@ -19,6 +19,8 @@ import com.workoutapp.domain.usecase.GenerateWorkoutUseCase
 import com.workoutapp.domain.usecase.ImportDebugDataUseCase
 import com.workoutapp.domain.usecase.ImportResult
 import com.workoutapp.domain.usecase.ImportWorkoutUseCase
+import com.workoutapp.domain.usecase.WeekDay
+import com.workoutapp.domain.usecase.WeekStrip
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,6 +82,19 @@ class HomeViewModel @Inject constructor(
     private val _intensityHint = MutableStateFlow<String?>(null)
     val intensityHint: StateFlow<String?> = _intensityHint.asStateFlow()
 
+    private val _week = MutableStateFlow<List<WeekDay>>(emptyList())
+    val week: StateFlow<List<WeekDay>> = _week.asStateFlow()
+
+    /** All gyms, so a home session still counts while the gym tab is selected. */
+    fun refreshWeek() {
+        viewModelScope.launch {
+            val now = effectiveNow()
+            val since = WeekStrip.monday(now)
+            val dates = workoutRepository.getCompletedWorkoutSummariesSince(since).map { it.date }
+            _week.value = WeekStrip.build(now, dates)
+        }
+    }
+
     init {
         loadLastWorkout()
         loadGyms()
@@ -132,6 +147,7 @@ class HomeViewModel @Inject constructor(
                 // Recompute next workout type whenever the completed-workouts stream
                 // updates (i.e. after the user finishes a workout and comes back).
                 updateNextType(_selectedGymId.value)
+                refreshWeek()
             }
         }
     }

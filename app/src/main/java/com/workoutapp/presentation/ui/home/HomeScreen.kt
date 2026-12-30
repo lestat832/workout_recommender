@@ -162,77 +162,77 @@ fun HomeScreen(
 
     val listState = rememberLazyListState()
     Box(Modifier.fillMaxSize().background(NightBg)) {
-    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
-        item {
-            HomeHero(
-                date = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(today),
-                title = if (conditioning) "Pack Run" else workoutTitle(nextWorkoutType, null),
-                detail = when {
-                    conditioning && nextWorkoutFormat == WorkoutFormat.EMOM -> "EMOM, 20 minutes"
-                    conditioning && nextWorkoutFormat == WorkoutFormat.AMRAP -> "AMRAP, 15 minutes"
-                    conditioning -> "EMOM or AMRAP"
-                    nextWorkoutType == WorkoutType.PUSH -> "Chest, shoulders and triceps"
-                    else -> "Legs, back and biceps"
-                },
-                phase = blockIndicator, hint = intensityHint,
-                canStart = selectedGymId != null && selectedGymStyle != null,
-                stravaConnected = connected,
-                onStart = {
-                    val id = selectedGymId; val style = selectedGymStyle
-                    if (id != null && style != null) onStartWorkout(id, style, nextWorkoutType, nextWorkoutFormat)
-                },
-                onSkip = viewModel::skip,
-                onTitleTap = {
-                    tapCount++
-                    if (tapCount >= 5) { showDebugMenu = !showDebugMenu; tapCount = 0 }
-                    coroutineScope.launch { delay(2000); tapCount = 0 }
-                },
-                onSettings = { showSettingsMenu = true },
-                settingsMenu = {
-                    DropdownMenu(showSettingsMenu, { showSettingsMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text(if (connected) "Disconnect Strava" else "Connect to Strava") },
-                            onClick = { showSettingsMenu = false; if (connected) stravaAuthViewModel.disconnect() else onNavigateToSettings() }
-                        )
-                        DropdownMenuItem(text = { Text("Export workouts") }, onClick = { showSettingsMenu = false; viewModel.exportWorkouts() })
-                    }
-                }
-            )
-        }
-        item {
-            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                if (showDebugMenu) HomeDebugMenu(
-                    viewModel, importState, testDateOffset,
-                    onDateOffset = {
-                        testDateOffset = it
-                        prefs.edit().putInt("date_offset", it).apply()
-                        viewModel.refreshWeek()
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
+            item {
+                HomeHero(
+                    date = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(today),
+                    title = if (conditioning) "Pack Run" else workoutTitle(nextWorkoutType, null),
+                    detail = when {
+                        conditioning && nextWorkoutFormat == WorkoutFormat.EMOM -> "EMOM, 20 minutes"
+                        conditioning && nextWorkoutFormat == WorkoutFormat.AMRAP -> "AMRAP, 15 minutes"
+                        conditioning -> "EMOM or AMRAP"
+                        nextWorkoutType == WorkoutType.PUSH -> "Chest, shoulders and triceps"
+                        else -> "Legs, back and biceps"
                     },
-                    onPickCsv = { csvFilePicker.launch("*/*") }
+                    phase = blockIndicator, hint = intensityHint,
+                    canStart = selectedGymId != null && selectedGymStyle != null,
+                    stravaConnected = connected,
+                    onStart = {
+                        val id = selectedGymId; val style = selectedGymStyle
+                        if (id != null && style != null) onStartWorkout(id, style, nextWorkoutType, nextWorkoutFormat)
+                    },
+                    onSkip = viewModel::skip,
+                    onTitleTap = {
+                        tapCount++
+                        if (tapCount >= 5) { showDebugMenu = !showDebugMenu; tapCount = 0 }
+                        coroutineScope.launch { delay(2000); tapCount = 0 }
+                    },
+                    onSettings = { showSettingsMenu = true },
+                    settingsMenu = {
+                        DropdownMenu(showSettingsMenu, { showSettingsMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (connected) "Disconnect Strava" else "Connect to Strava") },
+                                onClick = { showSettingsMenu = false; if (connected) stravaAuthViewModel.disconnect() else onNavigateToSettings() }
+                            )
+                            DropdownMenuItem(text = { Text("Export workouts") }, onClick = { showSettingsMenu = false; viewModel.exportWorkouts() })
+                        }
+                    }
                 )
-                if (gyms.isNotEmpty()) GymSwitch(gyms, selectedGymId, viewModel::selectGym)
-                WeekMoons(week)
-                Text("PACK HISTORY", style = display(26.sp))
-                if (recentWorkouts.isEmpty()) Text("No hunts here yet. Your first one will show up after you finish it.", color = TextMuted)
+            }
+            item {
+                Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    if (showDebugMenu) HomeDebugMenu(
+                        viewModel, importState, testDateOffset,
+                        onDateOffset = {
+                            testDateOffset = it
+                            prefs.edit().putInt("date_offset", it).apply()
+                            viewModel.refreshWeek()
+                        },
+                        onPickCsv = { csvFilePicker.launch("*/*") }
+                    )
+                    if (gyms.isNotEmpty()) GymSwitch(gyms, selectedGymId, viewModel::selectGym)
+                    WeekMoons(week)
+                    Text("PACK HISTORY", style = display(26.sp))
+                    if (recentWorkouts.isEmpty()) Text("No hunts here yet. Your first one will show up after you finish it.", color = TextMuted)
+                }
+            }
+            items(recentWorkouts, key = { it.id }) { workout ->
+                Box(Modifier.padding(horizontal = 20.dp)) {
+                    HistoryRow(workout, viewModel.calculateTotalWeight(workout)) { viewModel.deleteWorkout(workout.id) }
+                }
             }
         }
-        items(recentWorkouts, key = { it.id }) { workout ->
-            Box(Modifier.padding(horizontal = 20.dp)) {
-                HistoryRow(workout, viewModel.calculateTotalWeight(workout)) { viewModel.deleteWorkout(workout.id) }
+        // Status bar scrim: fades in over the first 48 dp of scrolling so the hero still draws
+        // behind the bar at rest. Alpha is read in the draw phase, so scrolling never recomposes
+        // or shifts layout.
+        val scrimRampPx = with(LocalDensity.current) { 48.dp.toPx() }
+        Box(
+            Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).drawBehind {
+                val alpha = if (listState.firstVisibleItemIndex > 0) 1f
+                else (listState.firstVisibleItemScrollOffset / scrimRampPx).coerceIn(0f, 1f)
+                drawRect(NightBg.copy(alpha = alpha))
             }
-        }
-    }
-    // Status bar scrim: fades in over the first 48 dp of scrolling so the hero still draws
-    // behind the bar at rest. Alpha is read in the draw phase, so scrolling never recomposes
-    // or shifts layout.
-    val scrimRampPx = with(LocalDensity.current) { 48.dp.toPx() }
-    Box(
-        Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).drawBehind {
-            val alpha = if (listState.firstVisibleItemIndex > 0) 1f
-            else (listState.firstVisibleItemScrollOffset / scrimRampPx).coerceIn(0f, 1f)
-            drawRect(NightBg.copy(alpha = alpha))
-        }
-    )
+        )
     }
     if (showImportDialog) ImportResultDialog(importState) { showImportDialog = false; viewModel.resetImportState() }
 }

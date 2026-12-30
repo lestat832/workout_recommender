@@ -85,9 +85,9 @@ class HomeViewModel @Inject constructor(
     private val _week = MutableStateFlow<List<WeekDay>>(emptyList())
     val week: StateFlow<List<WeekDay>> = _week.asStateFlow()
 
-    /** All gyms, so a home session still counts while the gym tab is selected. */
     private var refreshWeekJob: Job? = null
 
+    /** All gyms, so a home session still counts while the gym tab is selected. */
     fun refreshWeek() {
         // Cancel the previous refresh so an older result cannot land after a newer one.
         refreshWeekJob?.cancel()

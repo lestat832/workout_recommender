@@ -615,53 +615,76 @@ class WorkoutViewModel @Inject constructor(
         return warning
     }
 
+    /**
+     * Saves the workout as it was when Complete was tapped. The screen stays editable while this
+     * waits for the lock, so later edits must not reach the finished workout.
+     */
     fun completeWorkout() {
+        if (!exercisesShown) return
+        val workout = currentWorkout ?: return
+        // Sanitize RIR first, then transactional replace for atomicity.
+        val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
+        if (exercisesToPersist.none { exercise -> exercise.sets.any { it.completed } }) return
+
         viewModelScope.launch {
             saveMutex.withLock {
-                if (closed || !exercisesShown) return@withLock
-                currentWorkout?.let { workout ->
-                    // Sanitize RIR first, then transactional replace for atomicity.
-                    val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
+                if (closed) return@withLock
+
+                // Compute session duration from start time
+                val durationMin = ((System.currentTimeMillis() - workoutStartTime) / 60000).toInt()
+                val completedWorkout = workout.copy(
+                    status = WorkoutStatus.COMPLETED,
+                    exercises = exercisesToPersist,
+                    durationMinutes = durationMin
+                )
+                try {
                     workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
-
-                    // Compute session duration from start time
-                    val durationMin = ((System.currentTimeMillis() - workoutStartTime) / 60000).toInt()
-
-                    // Update workout status
-                    val completedWorkout = workout.copy(
-                        status = WorkoutStatus.COMPLETED,
-                        exercises = exercisesToPersist,
-                        durationMinutes = durationMin
-                    )
                     workoutRepository.updateWorkout(completedWorkout)
-                    closed = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Not closed: the workout is still in progress and Complete can be tapped again.
+                    Log.e("FortisLupus", "Could not complete the workout", e)
+                    return@withLock
+                }
+                closed = true
 
-                    // Update training profile
-                    profileComputerUseCase.updateAfterWorkout(completedWorkout.id)
-                    stravaSyncManager.queueWorkout(completedWorkout.id)
+                try {
+                    updateAfterCompletion(completedWorkout)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The workout itself is saved, so still leave the screen.
+                    Log.e("FortisLupus", "Follow-up after completing the workout failed", e)
+                }
 
-                    // Block state persistence on completion
-                    gymId?.let { gId ->
-                        val existing = blockStateRepository.getState(gId)
-                        val absenceReason = com.workoutapp.domain.usecase.BlockPeriodization.DeloadReason.EXTENDED_ABSENCE
-                        when {
-                            // First-ever workout: initialize block 1 starting today
-                            existing == null -> {
-                                blockStateRepository.setState(gId, completedWorkout.date, 1)
-                            }
-                            // Returning from extended absence: reset with incremented block number
-                            blockState?.deloadReason == absenceReason -> {
-                                val newNumber = existing.second + 1
-                                blockStateRepository.setState(gId, completedWorkout.date, newNumber)
-                            }
-                            // Completed scheduled or plateau week-4 deload: advance to next block
-                            blockState?.weekInBlock == 4 -> {
-                                blockStateRepository.advanceBlock(gId)
-                            }
-                        }
-                    }
+                _uiState.value = _uiState.value.copy(isCompleted = true)
+            }
+        }
+    }
 
-                    _uiState.value = _uiState.value.copy(isCompleted = true)
+    private suspend fun updateAfterCompletion(completedWorkout: Workout) {
+        // Update training profile
+        profileComputerUseCase.updateAfterWorkout(completedWorkout.id)
+        stravaSyncManager.queueWorkout(completedWorkout.id)
+
+        // Block state persistence on completion
+        gymId?.let { gId ->
+            val existing = blockStateRepository.getState(gId)
+            val absenceReason = com.workoutapp.domain.usecase.BlockPeriodization.DeloadReason.EXTENDED_ABSENCE
+            when {
+                // First-ever workout: initialize block 1 starting today
+                existing == null -> {
+                    blockStateRepository.setState(gId, completedWorkout.date, 1)
+                }
+                // Returning from extended absence: reset with incremented block number
+                blockState?.deloadReason == absenceReason -> {
+                    val newNumber = existing.second + 1
+                    blockStateRepository.setState(gId, completedWorkout.date, newNumber)
+                }
+                // Completed scheduled or plateau week-4 deload: advance to next block
+                blockState?.weekInBlock == 4 -> {
+                    blockStateRepository.advanceBlock(gId)
                 }
             }
         }

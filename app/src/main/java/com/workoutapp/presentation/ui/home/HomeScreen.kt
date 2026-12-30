@@ -183,7 +183,7 @@ LazyColumn(Modifier.fillMaxSize().background(NightBg), contentPadding = WindowIn
         )
     }
     item {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (showDebugMenu) HomeDebugMenu(
                 viewModel, importState, testDateOffset,
                 onDateOffset = { testDateOffset = it; prefs.edit().putInt("date_offset", it).apply(); viewModel.refreshWeek() },

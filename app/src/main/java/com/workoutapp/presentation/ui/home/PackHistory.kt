@@ -104,7 +104,7 @@ fun ExerciseDetailRow(workoutExercise: com.workoutapp.domain.model.WorkoutExerci
             } else {
                 // Strength branch — append RIR badge when logged.
                 val volumeText = if (exerciseTotal > 0) {
-                    "${String.format("%,.0f", exerciseTotal)} lbs"
+                    "${String.format("%,.0f", exerciseTotal)} lb"
                 } else {
                     ""
                 }

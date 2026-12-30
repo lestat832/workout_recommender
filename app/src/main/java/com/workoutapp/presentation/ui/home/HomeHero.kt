@@ -52,7 +52,7 @@ fun HomeHero(
         Box(Modifier.fillMaxWidth().height(470.dp).background(NightSurface).clipToBounds()) {
             Image(
                 painterResource(R.drawable.wolf_howling_splash), null,
-                Modifier.fillMaxWidth().aspectRatio(1024f / 1536f).offset(y = (-34).dp), contentScale = ContentScale.FillWidth
+                Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).offset(y = (-34).dp).aspectRatio(1024f / 1536f), contentScale = ContentScale.FillWidth
             )
             Box(
                 Modifier.fillMaxWidth().height(120.dp).align(Alignment.BottomCenter)
@@ -61,7 +61,7 @@ fun HomeHero(
         }
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "FORTIS LUPUS", Modifier.background(NightSurface).clickable(onClick = onTitleTap).padding(vertical = 12.dp),
+                "FORTIS LUPUS", Modifier.clickable(onClick = onTitleTap).padding(vertical = 12.dp),
                 style = display(24.sp).copy(letterSpacing = 1.sp)
             )
             Spacer(Modifier.weight(1f))

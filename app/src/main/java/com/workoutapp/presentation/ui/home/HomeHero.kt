@@ -1,0 +1,130 @@
+package com.workoutapp.presentation.ui.home
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.workoutapp.R
+import com.workoutapp.domain.model.Gym
+import com.workoutapp.domain.model.WorkoutFormat
+import com.workoutapp.domain.model.WorkoutType
+import com.workoutapp.domain.usecase.WeekDay
+import com.workoutapp.presentation.ui.components.*
+import com.workoutapp.presentation.ui.theme.*
+
+fun workoutTitle(type: WorkoutType, format: WorkoutFormat?): String = when (format) {
+    WorkoutFormat.EMOM -> "Pack Run, EMOM"
+    WorkoutFormat.AMRAP -> "Pack Run, AMRAP"
+    else -> if (type == WorkoutType.PUSH) "Alpha Training" else "Pack Strength"
+}
+
+/** "Week 2 of 4 · Volume phase · Add reps" reads better as "Week 2 of 4: add reps". */
+fun shortPhase(label: String): String {
+    val parts = label.split(" · ")
+    return if (parts.size < 2) label else "${parts.first()}: ${parts.last().replaceFirstChar { it.lowercase() }}"
+}
+
+@Composable
+fun HomeHero(
+    date: String, title: String, detail: String, phase: String?, hint: String?,
+    canStart: Boolean, stravaConnected: Boolean,
+    onStart: () -> Unit, onSkip: () -> Unit, onTitleTap: () -> Unit, onSettings: () -> Unit,
+    settingsMenu: @Composable () -> Unit
+) {
+    Box(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(470.dp).background(NightSurface).clipToBounds()) {
+            Image(
+                painterResource(R.drawable.wolf_howling_splash), null,
+                Modifier.fillMaxWidth().aspectRatio(1024f / 1536f).offset(y = (-34).dp), contentScale = ContentScale.FillWidth
+            )
+            Box(
+                Modifier.fillMaxWidth().height(120.dp).align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(0f to Color.Transparent, 0.8f to NightBg))
+            )
+        }
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "FORTIS LUPUS", Modifier.background(NightSurface).clickable(onClick = onTitleTap).padding(vertical = 12.dp),
+                style = display(24.sp).copy(letterSpacing = 1.sp)
+            )
+            Spacer(Modifier.weight(1f))
+            Box {
+                WolfIconButton(R.drawable.ic_gear, if (stravaConnected) "Settings, Strava connected" else "Settings", onSettings)
+                if (stravaConnected) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(8.dp).background(StravaOrange, CircleShape))
+                settingsMenu()
+            }
+        }
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 402.dp)) {
+            Text(date, style = MaterialTheme.typography.titleSmall, color = Moon)
+            Spacer(Modifier.height(8.dp))
+            FitDisplayText(title, 58.sp, maxLines = 1)
+            Spacer(Modifier.height(8.dp))
+            Text(detail, color = TextMuted, style = MaterialTheme.typography.bodyMedium)
+            phase?.let { Text(shortPhase(it), color = TextMuted, style = MaterialTheme.typography.bodyMedium) }
+            hint?.takeIf { it.isNotBlank() }?.let {
+                Text(it, Modifier.padding(top = 4.dp), color = Moon, style = MaterialTheme.typography.bodyMedium)
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                WolfButton("Begin the hunt", onStart, Modifier.weight(1f), enabled = canStart)
+                QuietButton("Skip", onSkip, enabled = canStart)
+            }
+        }
+    }
+}
+
+@Composable
+fun GymSwitch(gyms: List<Gym>, selectedId: Long?, onSelect: (Long) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(NightSurface)) {
+        gyms.forEach { gym ->
+            val on = gym.id == selectedId
+            Box(
+                Modifier.weight(1f).heightIn(min = 48.dp).background(if (on) NightRaised else NightSurface).clickable { onSelect(gym.id) },
+                contentAlignment = Alignment.Center
+            ) { Text(gym.name, style = MaterialTheme.typography.labelLarge, color = if (on) TextPrimary else TextMuted) }
+        }
+    }
+}
+
+@Composable
+fun WeekMoons(week: List<WeekDay>) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        week.forEach { day ->
+            val state = listOfNotNull(if (day.isToday) "today" else null, if (day.trained) "trained" else null).joinToString(", ")
+            Column(
+                Modifier.semantics(mergeDescendants = true) { contentDescription = state },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(day.letter, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                val ring = if (day.isToday) WolfBlue else NightRaised
+                Box(
+                    Modifier.size(38.dp)
+                        .background(if (day.trained) Moon else Color.Transparent, CircleShape)
+                        .border(2.dp, if (day.trained && !day.isToday) Moon else ring, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "${day.dayOfMonth}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                        color = when { day.trained -> Ink; day.isToday -> TextPrimary; else -> TextMuted }
+                    )
+                }
+            }
+        }
+    }
+}

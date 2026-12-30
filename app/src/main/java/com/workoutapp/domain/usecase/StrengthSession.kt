@@ -1,5 +1,6 @@
 package com.workoutapp.domain.usecase
 
+import com.workoutapp.domain.model.EquipmentType
 import com.workoutapp.domain.model.SetType
 import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutPrescription
@@ -86,7 +87,7 @@ data class RestTimer(val endsAt: Long, val totalMs: Long) {
     }
 }
 
-private val LOADED = listOf("Barbell", "Hex Bar", "Dumbbell", "Kettlebell", "Cable", "Machine")
+private val LOADED = with(EquipmentType) { BARBELL_VARIANTS + DUMBBELL_VARIANTS + KETTLEBELL_VARIANTS + CABLE_VARIANTS + MACHINE_VARIANTS }
 
 /** Lifts that always have a weight, so 0 lb means it was never entered. */
 fun isLoadedLift(equipment: String): Boolean = LOADED.any { equipment.contains(it, ignoreCase = true) }

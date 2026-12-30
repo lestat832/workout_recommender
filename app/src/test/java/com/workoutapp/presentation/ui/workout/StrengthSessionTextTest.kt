@@ -32,8 +32,13 @@ class StrengthSessionTextTest {
     }
 
     @Test fun `only loaded lifts need a weight`() {
-        listOf("Barbell", "Hex Bar", "Dumbbell", "Kettlebell", "Cable", "Machine").forEach { assertTrue(it, isLoadedLift(it)) }
-        listOf("Bodyweight", "Suspension Trainer", "Pull-Up Bar", "Ab Wheel").forEach { assertFalse(it, isLoadedLift(it)) }
+        listOf(
+            "Barbell", "Hex Bar", "EZ Bar", "Trap Bar", "Squat Bar", "ez bar", "Dumbbell", "Kettlebell", "Cable", "Pulley",
+            "Machine", "Smith Machine", "Leg Press", "Leg Extension", "Leg Curl", "Lat Pulldown"
+        ).forEach { assertTrue(it, isLoadedLift(it)) }
+        listOf(
+            "Bodyweight", "Suspension Trainer", "Pull-Up Bar", "Chin-Up Bar", "Ab Wheel", "Resistance Band", "Plyo Box", "Other"
+        ).forEach { assertFalse(it, isLoadedLift(it)) }
     }
 
     @Test fun `the deload note says bodyweight only for bodyweight moves`() {

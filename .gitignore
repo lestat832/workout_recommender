@@ -107,3 +107,6 @@ ehthumbs.db
 Thumbs.db
 # pen.dev design files stay local: they carry a file token
 design/
+
+# Personal workout data and screenshots stay local
+private/

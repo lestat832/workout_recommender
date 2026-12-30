@@ -71,22 +71,25 @@ private fun Preview(plan: HevyImportPlan, chosen: List<String>, onToggle: (Strin
         )
     }
     if (plan.alreadyHere > 0) Text("${plan.alreadyHere} already in the app.", color = TextMuted)
-    if (plan.newExercises.isNotEmpty()) {
-        Text("New exercises: ${plan.newExercises.joinToString(", ") { it.name }}.", color = TextMuted)
+    val adding = plan.fresh + plan.similar.map { it.incoming }.filter { it.id in chosen }
+    val addingIds = adding.flatMap { it.exercises }.map { it.exercise.id }
+    val newExercises = plan.newExercises.filter { it.id in addingIds }
+    if (newExercises.isNotEmpty()) {
+        Text("New exercises: ${newExercises.joinToString(", ") { it.name }}.", color = TextMuted)
     }
     if (plan.similar.isNotEmpty()) {
         Text("These look like workouts you already have. Tick any you still want to add.")
-        plan.similar.forEach { (incoming, _) ->
+        plan.similar.forEach { (incoming, existing) ->
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(incoming.id in chosen, role = Role.Checkbox) { onToggle(incoming.id) },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Checkbox(incoming.id in chosen, onCheckedChange = null)
-                Text(
-                    "${day(incoming, "MMM d, yyyy, h:mm a")}: ${incoming.exercises.joinToString(", ") { it.exercise.name }}",
-                    Modifier.padding(start = 12.dp)
-                )
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text("${day(incoming, "MMM d, yyyy, h:mm a")}: ${incoming.exercises.joinToString(", ") { it.exercise.name }}")
+                    Text("In the app: ${day(existing, "MMM d, yyyy, h:mm a")}", color = TextMuted, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

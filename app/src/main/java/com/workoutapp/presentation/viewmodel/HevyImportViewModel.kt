@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.IOException
 import javax.inject.Inject
 
 sealed interface HevyImportState {
@@ -35,7 +36,7 @@ class HevyImportViewModel @Inject constructor(
     private val _state = MutableStateFlow<HevyImportState>(HevyImportState.Idle)
     val state: StateFlow<HevyImportState> = _state.asStateFlow()
 
-    fun open(uri: Uri) = run("Reading your workouts", "The file couldn't be read.") {
+    fun open(uri: Uri) = run("Reading your workouts", "Something went wrong, so nothing was added.") {
         HevyImportState.Preview(importFromHevy.preview(read(uri)))
     }
 
@@ -72,8 +73,16 @@ class HevyImportViewModel @Inject constructor(
         }
     }
 
-    private fun read(uri: Uri): String {
-        val stream = context.contentResolver.openInputStream(uri) ?: throw HevyFormatException("The file couldn't be read.")
+    private fun read(uri: Uri): String = try {
+        readText(uri)
+    } catch (e: IOException) {
+        throw HevyFormatException(UNREADABLE)
+    } catch (e: SecurityException) {
+        throw HevyFormatException(UNREADABLE)
+    }
+
+    private fun readText(uri: Uri): String {
+        val stream = context.contentResolver.openInputStream(uri) ?: throw HevyFormatException(UNREADABLE)
         return stream.use {
             val text = StringBuilder()
             val buffer = CharArray(16 * 1024)
@@ -89,6 +98,8 @@ class HevyImportViewModel @Inject constructor(
     }
 
     private companion object {
+        const val UNREADABLE = "The file couldn't be read."
+
         // About ten times the size of three years of workouts.
         const val MAX_CHARS = 10_000_000
     }

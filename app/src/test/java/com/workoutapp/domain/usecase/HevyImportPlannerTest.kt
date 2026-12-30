@@ -135,6 +135,12 @@ class HevyImportPlannerTest {
         assertEquals(2, result.fresh.single().exercises.single().sets.size)
     }
 
+    @Test fun `timed work across midnight asks instead of doubling`() {
+        val result = plan(hevy(at(5, 23), "Bench Press (Barbell)", 0f to 0), saved(at(6, 7), sets = arrayOf(0f to 0)))
+        assertEquals(1, result.similar.size)
+        assertTrue(result.fresh.isEmpty())
+    }
+
     @Test fun `ids are stable, so saving twice cannot double a workout`() {
         assertEquals(plan(hevy(at(5, 17))).fresh.single().id, plan(hevy(at(5, 17))).fresh.single().id)
         assertTrue(plan(hevy(at(5, 17))).fresh.single().id.startsWith("hevy_w_"))

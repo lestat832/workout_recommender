@@ -69,7 +69,7 @@ object HevyImportPlanner {
             val lookAlike = stored.firstOrNull { other ->
                 (sameDay(other.date, workout.date) && other.exercises.any { it.exercise.id in ids }) ||
                     // Same numbers under other exercises: probably one lift stored under two names, so ask.
-                    (near(other, workout) && provesIdentity(workout) && other.allSets().isNotEmpty() && other.allSets() == workout.allSets())
+                    (near(other, workout) && other.allSets().isNotEmpty() && other.allSets() == workout.allSets())
             }
             if (lookAlike != null) similar += SimilarWorkout(workout, lookAlike) else fresh += workout
         }

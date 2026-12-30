@@ -5,6 +5,12 @@ import com.workoutapp.domain.model.WorkoutFormat
 
 internal const val MAX_TRX_PER_SESSION = 2
 
+/** The only cardio an EMOM may use, so its stations stay structured and repeatable. */
+internal val EMOM_CARDIO_IDS = setOf(
+    "custom_row_200_400m",
+    "custom_jump_rope_40_60s"
+)
+
 /**
  * Identifies "Heavy DB" movements by their stable id prefix. These are the
  * one-DB heavy compound lifts (goblet squat, lunge, row, push press) that
@@ -43,6 +49,9 @@ object StationSwap {
 
         return pool.filter { candidate ->
             candidate.id !in currentIds &&
+                (format != WorkoutFormat.EMOM ||
+                    candidate.bucket != HomeGymMovementCatalog.Bucket.CARDIO ||
+                    candidate.id in EMOM_CARDIO_IDS) &&
                 (trxAllowed || !candidate.isTrx()) &&
                 (heavyAllowed || !candidate.isHeavy())
         }

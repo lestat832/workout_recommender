@@ -155,4 +155,27 @@ class StationSwapTest {
         )
         assertEquals(emptyList<HomeGymMovementCatalog.Movement>(), result)
     }
+
+    @Test
+    fun `keeps cardio in EMOM to rowing and jump rope`() {
+        val result = StationSwap.candidates(
+            stations = listOf(row, stepUp, pullUp, plank),
+            index = 0,
+            pool = HomeGymMovementCatalog.byBucket().getValue(HomeGymMovementCatalog.Bucket.CARDIO),
+            format = WorkoutFormat.EMOM
+        )
+        assertEquals(listOf(movement("custom_jump_rope_40_60s")), result)
+    }
+
+    @Test
+    fun `allows any cardio in AMRAP`() {
+        val cardio = HomeGymMovementCatalog.byBucket().getValue(HomeGymMovementCatalog.Bucket.CARDIO)
+        val result = StationSwap.candidates(
+            stations = listOf(row, stepUp, pullUp, plank),
+            index = 0,
+            pool = cardio,
+            format = WorkoutFormat.AMRAP
+        )
+        assertEquals(cardio - row, result)
+    }
 }

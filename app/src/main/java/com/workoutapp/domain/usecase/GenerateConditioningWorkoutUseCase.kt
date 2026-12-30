@@ -4,7 +4,9 @@ import com.workoutapp.data.database.HomeGymMovementCatalog
 import com.workoutapp.data.database.HomeGymMovementCatalog.Bucket
 import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.GeneratedConditioningWorkout
+import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutFormat
+import com.workoutapp.domain.model.WorkoutStatus
 import com.workoutapp.domain.repository.ExerciseRepository
 import com.workoutapp.domain.repository.WorkoutRepository
 import javax.inject.Inject
@@ -26,7 +28,7 @@ import javax.inject.Inject
  *    enough room for a real lift combo instead of only one strength slot.
  *
  * Monthly de-duplication fingerprints the sorted movement ids and compares
- * against any conditioning workout completed at this gym this calendar month.
+ * against every conditioning workout completed at this gym this calendar month.
  * Up to [MAX_RETRIES] resamples on match; falls back to the last candidate
  * after exhaustion.
  */
@@ -53,10 +55,6 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
         const val AMRAP_DURATION_MINUTES = 15
         private const val MAX_RETRIES = 5
         private const val EMOM_CARDIO_VARIANT_CHANCE = 0.35
-        private val EMOM_CARDIO_IDS = setOf(
-            "custom_row_200_400m",
-            "custom_jump_rope_40_60s"
-        )
     }
 
     /**
@@ -104,11 +102,7 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
         val format = formatOverride ?: predictNextFormat(gymId)
         val expectedCount = expectedStationCount(format)
 
-        val existingFingerprints = workoutRepository
-            .getConditioningWorkoutsInMonth(gymId)
-            .take(2)
-            .map { fingerprint(it.exercises.map { e -> e.exercise.id }) }
-            .toSet()
+        val existingFingerprints = completedFingerprints(workoutRepository.getConditioningWorkoutsInMonth(gymId))
 
         // Only honor caller-supplied exclusions (e.g. Shuffle All excluding
         // the current preview). We intentionally do not block movements from
@@ -469,6 +463,12 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
             picks[replaceAt] = pool.random()
         }
     }
-
-    private fun fingerprint(ids: List<String>): String = ids.sorted().joinToString(",")
 }
+
+private fun fingerprint(ids: List<String>): String = ids.sorted().joinToString(",")
+
+/** Fingerprints of the completed [workouts]. A preview or abandoned session doesn't count. */
+internal fun completedFingerprints(workouts: List<Workout>): Set<String> =
+    workouts.filter { it.status == WorkoutStatus.COMPLETED }
+        .map { fingerprint(it.exercises.map { e -> e.exercise.id }) }
+        .toSet()

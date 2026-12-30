@@ -4,8 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class NumberEntryTest {
-    private fun enter(value: Float, vararg typed: String, decimals: Boolean = true, accepts: (Float) -> Boolean = { true }) =
-        typed.fold(NumberEntry.open(value)) { entry, text -> entry.type(text, decimals, accepts) }
+    private fun enter(value: Float, vararg typed: String, decimals: Boolean = true) =
+        typed.fold(NumberEntry.open(value)) { entry, text -> entry.type(text, decimals) }
 
     private fun assertEntry(text: String, saved: Float, entry: NumberEntry) {
         assertEquals("text", text, entry.text)
@@ -46,9 +46,8 @@ class NumberEntryTest {
         assertEntry("5", 5f, enter(155f, "5", "5f", "-5", "1e5"))
     }
 
-    @Test fun `a refused number is neither shown nor saved`() {
-        val notZero: (Float) -> Boolean = { it > 0f }
-        assertEntry("", 155f, enter(155f, "0", accepts = notZero))
-        assertEntry("10", 10f, enter(155f, "10", "0", accepts = notZero))
+    @Test fun `a zero can be typed and taken back`() {
+        assertEntry("0", 0f, enter(155f, "0"))
+        assertEntry("", 155f, enter(155f, "0", ""))
     }
 }

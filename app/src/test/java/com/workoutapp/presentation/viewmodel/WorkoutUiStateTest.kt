@@ -30,9 +30,62 @@ class WorkoutUiStateTest {
 
     @Test fun `only a finished set can be fixed`() {
         val state = WorkoutUiState(exercises = listOf(ex("a", true, false, false)))
-        assertEquals(0, state.copy(fixingIndex = 0).currentSetIndex)
-        assertEquals(1, state.copy(fixingIndex = 2).currentSetIndex)
-        assertEquals(1, state.copy(fixingIndex = 9).currentSetIndex)
+        assertEquals(0, state.fix("a", 0).currentSetIndex)
+        assertEquals(1, state.fix("a", 2).currentSetIndex)
+        assertEquals(1, state.fix("a", 9).currentSetIndex)
+        assertEquals("another exercise", 1, state.fix("b", 0).currentSetIndex)
+    }
+
+    private val fixing = WorkoutUiState(exercises = listOf(ex("a", true, false), ex("b", true, false))).fix("a", 0)
+    private fun WorkoutUiState.set(id: String, index: Int) = exercises.first { it.id == id }.sets[index]
+
+    @Test fun `typing in a finished set changes it only once it is saved`() {
+        val typed = fixing.type("a", 0, 8, 1f)
+        assertEquals("shown", WorkoutSet(8, 1f, true), typed.shownSet)
+        assertEquals("kept", WorkoutSet(8, 100f, true), typed.set("a", 0))
+        val saved = typed.type("a", 0, 6, 175f).saveFix()
+        assertEquals(WorkoutSet(6, 175f, true), saved.set("a", 0))
+        assertNull(saved.fixing)
+        assertEquals("the others stay", fixing.exercises[1], saved.exercises[1])
+    }
+
+    @Test fun `leaving a fix keeps the finished numbers`() {
+        val typed = fixing.type("a", 0, 8, 1f)
+        listOf(typed.fix("b", 0), typed.fix("a", 0), typed.open("b"), typed.open("a")).forEach {
+            assertEquals(WorkoutSet(8, 100f, true), it.set("a", 0))
+            assertEquals(100f, it.shownSet?.weight)
+        }
+    }
+
+    @Test fun `a fix without reps or weight is not saved`() {
+        listOf(fixing.type("a", 0, 0, 100f), fixing.type("a", 0, 8, 0f)).forEach {
+            assertFalse(it.canSaveFix)
+            assertEquals(it, it.saveFix())
+        }
+        assertTrue(fixing.canSaveFix)
+    }
+
+    @Test fun `typing in an open set changes it at once`() {
+        val state = WorkoutUiState(exercises = listOf(ex("a", true, false)))
+        val typed = state.type("a", 1, 0, 0f)
+        assertEquals(WorkoutSet(0, 0f), typed.set("a", 1))
+        assertEquals(WorkoutSet(0, 0f), typed.shownSet)
+        assertTrue(typed.edited)
+        assertEquals("a finished set needs a fix first", state, state.type("a", 0, 1, 1f))
+    }
+
+    @Test fun `undoing a set opens it again with its numbers`() {
+        val rest = RestTimer.start(90, 0L)
+        val answered = fixing.copy(exercises = fixing.exercises.map { it.copy(rir = 2) }, rest = rest)
+        val undone = answered.type("a", 0, 8, 1f).undoSet("a", 0)
+        assertEquals(WorkoutSet(8, 100f, false), undone.set("a", 0))
+        assertEquals(0, undone.currentSetIndex)
+        assertNull(undone.exercises[0].rir)
+        assertEquals(2, undone.exercises[1].rir)
+        assertNull(undone.rest)
+        assertNull(undone.fixing)
+        assertTrue("leaving asks first", undone.edited)
+        assertEquals("an open set stays", undone, undone.undoSet("a", 0))
     }
 
     @Test fun `a rest ends with its own exercise only`() {

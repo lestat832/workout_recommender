@@ -282,33 +282,18 @@ class WorkoutViewModel @Inject constructor(
         val prescriptions = state.prescriptions[exerciseId]?.let { p ->
             state.prescriptions + (exerciseId to p.copy(sets = p.sets.filterIndexed { i, _ -> i != setIndex }))
         } ?: state.prescriptions
-        _uiState.value = state.copy(exercises = exercises, prescriptions = prescriptions, fixingIndex = null)
+        _uiState.value = state.copy(exercises = exercises, prescriptions = prescriptions, fixing = null)
         autosaveProgress()
     }
 
-    /** Runs on every key press, so it does not save. The next set action or ON_PAUSE does. */
+    /**
+     * Runs on every key press, so it does not save. The next set action or ON_PAUSE does. Numbers
+     * typed while fixing a finished set stay out of the set until [saveFix].
+     */
     fun updateSet(exerciseId: String, setIndex: Int, reps: Int, weight: Float) {
-        val edited = _uiState.value.exercises.firstOrNull { it.id == exerciseId } ?: return
-        val target = edited.sets.getOrNull(setIndex) ?: return
-        if (!SetFlow.canChange(target, edited.exercise.equipment, reps, weight)) return
-        val exercises = _uiState.value.exercises.map { exercise ->
-            if (exercise.id == exerciseId) {
-                exercise.copy(
-                    sets = exercise.sets.mapIndexed { index, set ->
-                        if (index == setIndex) {
-                            set.copy(reps = reps, weight = weight)
-                        } else {
-                            set
-                        }
-                    }
-                )
-            } else {
-                exercise
-            }
-        }
-        _uiState.value = _uiState.value.copy(exercises = exercises, edited = true)
+        _uiState.value = _uiState.value.type(exerciseId, setIndex, reps, weight)
     }
-    
+
     fun finishSet(exerciseId: String, index: Int) {
         val state = _uiState.value
         val exercise = state.exercises.firstOrNull { it.id == exerciseId } ?: return
@@ -319,24 +304,29 @@ class WorkoutViewModel @Inject constructor(
         _uiState.value = state.copy(
             exercises = state.exercises.map { if (it.id == exerciseId) finished else it },
             activeExerciseId = exerciseId,
-            fixingIndex = null,
+            fixing = null,
             rest = SetFlow.restSeconds(finished.sets, index, type)?.let { RestTimer.start(it, SystemClock.elapsedRealtime()) }
         )
         autosaveProgress()
     }
 
-    /** Opens a finished set for correction. It stays finished, so leaving it half-fixed never loses it. */
+    /** Opens a finished set for correction. It stays as it is until [saveFix], so leaving it half-fixed never loses it. */
     fun fixSet(exerciseId: String, index: Int) {
-        _uiState.value = _uiState.value.copy(activeExerciseId = exerciseId, fixingIndex = index)
+        _uiState.value = _uiState.value.fix(exerciseId, index)
     }
 
-    fun doneFixing() {
-        _uiState.value = _uiState.value.copy(fixingIndex = null)
+    fun saveFix() {
+        _uiState.value = _uiState.value.saveFix()
+        autosaveProgress()
+    }
+
+    fun undoSet(exerciseId: String, index: Int) {
+        _uiState.value = _uiState.value.undoSet(exerciseId, index)
         autosaveProgress()
     }
 
     fun openExercise(exerciseId: String) {
-        _uiState.value = _uiState.value.copy(activeExerciseId = exerciseId, fixingIndex = null)
+        _uiState.value = _uiState.value.open(exerciseId)
     }
 
     fun adjustRest(deltaMs: Long) {
@@ -468,7 +458,7 @@ class WorkoutViewModel @Inject constructor(
                 rest = null,
                 edited = false,
                 restored = false,
-                fixingIndex = null
+                fixing = null
             )
             autosaveProgress()
         }
@@ -491,14 +481,14 @@ class WorkoutViewModel @Inject constructor(
                 workoutExercise
             }
         }
-        val rest = _uiState.value.restWithout(oldExerciseId)
-        _uiState.value = _uiState.value.copy(exercises = exercises, fixingIndex = null, rest = rest)
+        val state = _uiState.value
+        _uiState.value = state.copy(exercises = exercises, fixing = state.fixWithout(oldExerciseId), rest = state.restWithout(oldExerciseId))
     }
 
     fun removeExercise(exerciseId: String) {
         val exercises = _uiState.value.exercises.filter { it.id != exerciseId }
-        val rest = _uiState.value.restWithout(exerciseId)
-        _uiState.value = _uiState.value.copy(exercises = exercises, fixingIndex = null, rest = rest)
+        val state = _uiState.value
+        _uiState.value = state.copy(exercises = exercises, fixing = state.fixWithout(exerciseId), rest = state.restWithout(exerciseId))
         autosaveProgress()
     }
     
@@ -825,6 +815,9 @@ class WorkoutViewModel @Inject constructor(
     }
 }
 
+/** A finished set being corrected. [draft] is what the screen shows, and only saving puts it in the set. */
+data class SetFix(val exerciseId: String, val index: Int, val draft: WorkoutSet)
+
 data class WorkoutUiState(
     val isLoading: Boolean = false,
     val exercises: List<WorkoutExercise> = emptyList(),
@@ -836,7 +829,7 @@ data class WorkoutUiState(
     val rest: RestTimer? = null,
     val edited: Boolean = false,
     val restored: Boolean = false,
-    val fixingIndex: Int? = null,
+    val fixing: SetFix? = null,
     /** A stored workout exists but could not be opened. Discard is the only way past it. */
     val loadFailed: Boolean = false,
     /** Shown once, then cleared with messageShown(). */
@@ -855,8 +848,62 @@ data class WorkoutUiState(
     val currentSetIndex: Int
         get() {
             val sets = activeExercise?.sets ?: return -1
-            return fixingIndex?.takeIf { sets.getOrNull(it)?.completed == true } ?: SetFlow.currentIndex(sets)
+            return activeFix?.index ?: SetFlow.currentIndex(sets)
         }
+
+    private val activeFix: SetFix?
+        get() = fixing?.takeIf { it.exerciseId == activeExercise?.id && activeExercise?.sets?.getOrNull(it.index)?.completed == true }
+
+    /** The current set with its numbers as typed so far. Null when every set is finished. */
+    val shownSet: WorkoutSet? get() = activeFix?.draft ?: activeExercise?.sets?.getOrNull(currentSetIndex)
+
+    /** A finished set goes to history as it is, so a fix can't take away its reps or its needed weight. */
+    val canSaveFix: Boolean
+        get() {
+            val fix = activeFix ?: return false
+            val exercise = activeExercise ?: return false
+            return SetFlow.canChange(exercise.sets[fix.index], exercise.exercise.equipment, fix.draft.reps, fix.draft.weight)
+        }
+
+    fun fix(exerciseId: String, index: Int): WorkoutUiState {
+        val set = setAt(exerciseId, index)
+        return copy(activeExerciseId = exerciseId, fixing = set?.let { SetFix(exerciseId, index, it) })
+    }
+
+    /** Opening an exercise also leaves a set that is being fixed, with its old numbers. */
+    fun open(exerciseId: String) = copy(activeExerciseId = exerciseId, fixing = null)
+
+    fun type(exerciseId: String, index: Int, reps: Int, weight: Float): WorkoutUiState {
+        val set = setAt(exerciseId, index) ?: return this
+        if (!set.completed) return withSet(exerciseId, index, set.copy(reps = reps, weight = weight)).copy(edited = true)
+        val fix = fixing?.takeIf { it.exerciseId == exerciseId && it.index == index } ?: return this
+        return copy(fixing = fix.copy(draft = set.copy(reps = reps, weight = weight)))
+    }
+
+    fun saveFix(): WorkoutUiState {
+        val fix = fixing?.takeIf { canSaveFix } ?: return this
+        return withSet(fix.exerciseId, fix.index, fix.draft).copy(fixing = null)
+    }
+
+    /** For a set that was finished by mistake. The reserve answer may have been about it, so that goes too. */
+    fun undoSet(exerciseId: String, index: Int): WorkoutUiState {
+        val set = setAt(exerciseId, index)?.takeIf { it.completed } ?: return this
+        val open = withSet(exerciseId, index, set.copy(completed = false))
+        return open.copy(
+            exercises = open.exercises.map { if (it.id == exerciseId) it.copy(rir = null) else it },
+            activeExerciseId = exerciseId, fixing = null, rest = null, edited = true
+        )
+    }
+
+    fun fixWithout(exerciseId: String): SetFix? = fixing?.takeIf { it.exerciseId != exerciseId }
+
+    private fun setAt(exerciseId: String, index: Int): WorkoutSet? = exercises.firstOrNull { it.id == exerciseId }?.sets?.getOrNull(index)
+
+    private fun withSet(exerciseId: String, index: Int, set: WorkoutSet) = copy(
+        exercises = exercises.map { ex ->
+            if (ex.id == exerciseId) ex.copy(sets = ex.sets.mapIndexed { i, old -> if (i == index) set else old }) else ex
+        }
+    )
 
     /** The rest belongs to the active exercise, so it ends when that one is removed or swapped. */
     fun restWithout(exerciseId: String): RestTimer? = rest.takeIf { activeExercise?.id != exerciseId }

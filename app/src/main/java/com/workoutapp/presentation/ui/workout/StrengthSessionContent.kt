@@ -63,7 +63,8 @@ class SessionActions(
     val update: (String, Int, Int, Float) -> Unit,
     val finish: (String, Int) -> Unit,
     val fix: (String, Int) -> Unit,
-    val doneFixing: () -> Unit,
+    val saveFix: () -> Unit,
+    val undo: (String, Int) -> Unit,
     val removeSet: (String, Int) -> Unit,
     val addSet: (String) -> Unit,
     val swap: (String) -> Unit,
@@ -160,7 +161,7 @@ fun ColumnScope.StrengthSessionContent(state: WorkoutUiState, actions: SessionAc
                     if (index == current) {
                         // A swap keeps the row's id, so the exercise itself is part of the key.
                         key(active.exercise.id, index) {
-                            CurrentSet(state, active, index, set, actions, targets)
+                            CurrentSet(state, active, index, state.shownSet ?: set, actions, targets)
                         }
                     } else {
                         SetRow(setLabel(state, active, index), setText(active, set), set.completed, dim = set.completed && current >= 0) {
@@ -229,39 +230,40 @@ private fun CurrentSet(
     // Logging 0 lb on a loaded lift would teach the app that it is a bodyweight move.
     val equipment = exercise.exercise.equipment
     val needsWeight = set.weight == 0f && isLoadedLift(equipment)
+    val ready = if (set.completed) state.canSaveFix else set.reps > 0 && !needsWeight
     Column(
         Modifier.bringIntoViewRequester(targets.card).fillMaxWidth().padding(vertical = 12.dp).background(NightSurface).padding(16.dp, 6.dp, 16.dp, 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Room for the Remove button. The numbers bring their own space above them.
+        // Room for the button beside it. The numbers bring their own space above them.
         Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(setLabelOfTotal(state, exercise, index), Modifier.weight(1f), color = WolfBlue, style = MaterialTheme.typography.titleMedium)
             // The next set takes this one's place, so a half-typed number must not stay on screen.
-            if (exercise.sets.size > 1 && !set.completed) QuietButton("Remove", { focus.clearFocus(); actions.removeSet(exercise.id, index) })
+            if (set.completed) QuietButton("Undo set", { focus.clearFocus(); actions.undo(exercise.id, index) })
+            else if (exercise.sets.size > 1) QuietButton("Remove", { focus.clearFocus(); actions.removeSet(exercise.id, index) })
         }
         Column(Modifier.bringIntoViewRequester(targets.numbersAndButton), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.bringIntoViewRequester(targets.numbers), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Stepper("Weight", "lb", set.weight, 5f, true, Modifier.weight(1f), { SetFlow.canChange(set, equipment, set.reps, it) }) {
+                Stepper("Weight", "lb", set.weight, 5f, true, Modifier.weight(1f)) {
                     actions.update(exercise.id, index, set.reps, it)
                 }
-                Stepper("Reps", "reps", set.reps.toFloat(), 1f, false, Modifier.weight(1f), { SetFlow.canChange(set, equipment, it.toInt(), set.weight) }) {
+                Stepper("Reps", "reps", set.reps.toFloat(), 1f, false, Modifier.weight(1f)) {
                     actions.update(exercise.id, index, it.toInt(), set.weight)
                 }
             }
             WolfButton(
                 if (set.completed) "Save set" else "Finish set",
-                { focus.clearFocus(); if (set.completed) actions.doneFixing() else actions.finish(exercise.id, index) },
-                Modifier.fillMaxWidth(), enabled = set.reps > 0 && !needsWeight
+                { focus.clearFocus(); if (set.completed) actions.saveFix() else actions.finish(exercise.id, index) },
+                Modifier.fillMaxWidth(), enabled = ready
             )
         }
-        if (needsWeight) Text("Enter the weight you used", color = TextMuted, style = MaterialTheme.typography.bodySmall)
+        if (needsWeight && !ready) Text("Enter the weight you used", color = TextMuted, style = MaterialTheme.typography.bodySmall)
     }
 }
 
 @Composable
 private fun Stepper(
-    name: String, unit: String, value: Float, step: Float, decimals: Boolean, modifier: Modifier,
-    accepts: (Float) -> Boolean, onChange: (Float) -> Unit
+    name: String, unit: String, value: Float, step: Float, decimals: Boolean, modifier: Modifier, onChange: (Float) -> Unit
 ) {
     val focus = LocalFocusManager.current
     // Null unless the number is being typed.
@@ -274,7 +276,7 @@ private fun Stepper(
             onFocus = { focused -> entry = if (focused) entry ?: NumberEntry.open(value) else null },
             onType = { typed ->
                 entry?.let { before ->
-                    val after = before.type(typed, decimals, accepts)
+                    val after = before.type(typed, decimals)
                     entry = after
                     if (after.saved != before.saved) onChange(after.saved)
                 }

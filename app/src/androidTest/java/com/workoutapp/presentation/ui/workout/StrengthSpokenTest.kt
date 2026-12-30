@@ -29,12 +29,13 @@ class StrengthSpokenTest {
         id, "w", Exercise(id, id, listOf(MuscleGroup.CHEST), "Barbell", WorkoutType.PUSH), sets.toList(), rir = rir
     )
 
-    private fun showSession(vararg exercises: WorkoutExercise) = compose.setContent {
+    private fun showSession(vararg exercises: WorkoutExercise) = showSession(WorkoutUiState(exercises = exercises.toList()))
+    private fun showSession(state: WorkoutUiState) = compose.setContent {
         WorkoutAppTheme {
             Column {
                 StrengthSessionContent(
-                    WorkoutUiState(exercises = exercises.toList()),
-                    SessionActions({ _, _, _, _ -> }, { _, _ -> }, { _, _ -> }, {}, { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {}, {})
+                    state,
+                    SessionActions({ _, _, _, _ -> }, { _, _ -> }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {}, {})
                 )
             }
         }
@@ -46,6 +47,15 @@ class StrengthSpokenTest {
         listOf("Less reps", "More reps").forEach { compose.onNodeWithContentDescription(it).assert(says("1 rep")) }
         compose.onNodeWithText("95 lb × 9").assert(button)
         compose.onNodeWithText("Dip").assert(button)
+    }
+
+    @Test fun aFixShowsItsTypedNumbersAndOffersUndo() {
+        val state = WorkoutUiState(exercises = listOf(ex("Bench", WorkoutSet(9, 95f, true), WorkoutSet(8, 95f)))).fix("Bench", 0)
+        showSession(state.type("Bench", 0, 0, 52.5f))
+        compose.onNodeWithContentDescription("More weight").assert(says("52.5 lb"))
+        compose.onNodeWithText("SAVE SET").assertIsNotEnabled()
+        compose.onNodeWithText("Undo set").assert(button)
+        compose.onNodeWithText("Remove").assertDoesNotExist()
     }
 
     @Test fun reserveChoicesHaveNames() {

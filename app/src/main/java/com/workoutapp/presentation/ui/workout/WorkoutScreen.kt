@@ -120,7 +120,7 @@ fun WorkoutScreen(
                 MessageStrip(uiState.message)
             } else {
                 StrengthSessionContent(uiState, SessionActions(
-                    update = viewModel::updateSet, finish = viewModel::finishSet, fix = viewModel::fixSet, doneFixing = viewModel::doneFixing,
+                    update = viewModel::updateSet, finish = viewModel::finishSet, fix = viewModel::fixSet, saveFix = viewModel::saveFix, undo = viewModel::undoSet,
                     removeSet = viewModel::removeSet, addSet = viewModel::addSet,
                     swap = { id ->
                         val logged = uiState.exercises.firstOrNull { it.id == id }?.sets?.any { it.completed } == true

@@ -268,6 +268,8 @@ private fun Stepper(
     val focus = LocalFocusManager.current
     // Null unless the number is being typed.
     var entry by remember { mutableStateOf<NumberEntry?>(null) }
+    // The plan can fill the set while its field is open and still empty. Emptying it again must bring back that number.
+    LaunchedEffect(value) { entry = entry?.let { if (it.text.isEmpty()) NumberEntry.open(value) else it } }
     val spoken = if (value == 1f) "1 ${unit.removeSuffix("s")}" else "${formatLoad(value)} $unit"
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BigNumberField(

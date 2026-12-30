@@ -95,6 +95,47 @@ class WorkoutUiStateTest {
         assertEquals(rest, state.restWithout("b"))
     }
 
+    private val warmUpFirst = WorkoutPrescription(
+        listOf(SetPrescription(SetType.WARMUP, 10, 12, 45f), SetPrescription(SetType.WORKING, 6, 8, 95f)), "Repeat 95 lb", LoadingPattern.FLAT
+    )
+    private val picked = ex("picked").exercise
+
+    @Test fun `a swap drops the old plan at once`() {
+        val before = WorkoutUiState(
+            exercises = listOf(ex("a", true, false).copy(rir = 2), ex("b", false)), activeExerciseId = "a",
+            prescriptions = mapOf("a" to warmUpFirst, "b" to warmUpFirst), rest = RestTimer.start(90, 0L)
+        )
+        val swapped = before.swapped("a", picked)
+        assertEquals("picked", swapped.exercises[0].exercise.id)
+        assertEquals(listOf(WorkoutSet(0, 0f)), swapped.exercises[0].sets)
+        assertEquals(setOf("b"), swapped.prescriptions.keys)
+        assertEquals("a plain set until the plan is there", SetType.WORKING, swapped.typeOf("a", 0))
+        assertNull(swapped.exercises[0].rir)
+        assertNull(swapped.rest)
+        assertEquals("a fix elsewhere stays open", "b", before.copy(fixing = SetFix("b", 0, WorkoutSet(1, 1f, true))).swapped("a", picked).fixing?.exerciseId)
+    }
+
+    private val waiting = WorkoutUiState(exercises = listOf(ex("a", true))).swapped("a", picked)
+
+    @Test fun `a plan fills the row that waited for it`() {
+        val planned = waiting.withPlan("a", "picked", warmUpFirst)!!
+        assertEquals(listOf(WorkoutSet(12, 45f), WorkoutSet(8, 95f)), planned.exercises[0].sets)
+        assertEquals(SetType.WARMUP, planned.typeOf("a", 0))
+        assertEquals("no plan", waiting, waiting.withPlan("a", "picked", null))
+    }
+
+    @Test fun `what was typed or finished before the plan came wins over it`() {
+        val typed = waiting.type("a", 0, 8, 60f)
+        assertEquals(typed, typed.withPlan("a", "picked", warmUpFirst))
+        val finished = typed.copy(exercises = typed.exercises.map { it.copy(sets = listOf(WorkoutSet(8, 60f, true))) })
+        assertEquals(finished, finished.withPlan("a", "picked", warmUpFirst))
+    }
+
+    @Test fun `a plan for a slot that changed is ignored`() {
+        assertNull(waiting.withPlan("a", "older", warmUpFirst))
+        assertNull(waiting.withPlan("gone", "picked", warmUpFirst))
+    }
+
     @Test fun `sets beyond the plan are working sets`() {
         val plan = WorkoutPrescription(listOf(SetPrescription(SetType.WARMUP, 10, 12)), "", LoadingPattern.FLAT)
         val state = WorkoutUiState(exercises = listOf(ex("a", false, false)), prescriptions = mapOf("a" to plan))

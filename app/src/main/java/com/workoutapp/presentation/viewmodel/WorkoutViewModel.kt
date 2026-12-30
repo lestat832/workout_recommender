@@ -249,8 +249,6 @@ class WorkoutViewModel @Inject constructor(
             prescriptions[ex.id]?.let { ex.copy(sets = SetPrefiller.prefill(ex.sets, it, ex.exercise.equipment)) } ?: ex
         }
 
-    private val emptyRow get() = listOf(WorkoutSet(reps = 0, weight = 0f))
-
     fun addSet(exerciseId: String) {
         val state = _uiState.value
         val exercises = state.exercises.map { exercise ->
@@ -412,18 +410,10 @@ class WorkoutViewModel @Inject constructor(
                 val picked = pool.random()
                 memory.addLast(picked.id)
                 while (memory.size > SHUFFLE_MEMORY_WINDOW) memory.removeFirst()
-                replaceExercise(exerciseId, picked)
+                _uiState.value = _uiState.value.swapped(exerciseId, picked)
                 // Only this slot gets a new plan. The others keep theirs, whose rows may have been
                 // removed along with a set.
-                val fresh = planOrNothing(_uiState.value.exercises)[exerciseId]
-                val state = _uiState.value
-                val exercises = SetPrefiller.fillSwapped(state.exercises, exerciseId, picked.id, fresh) ?: return@launch
-                _uiState.value = state.copy(
-                    exercises = exercises,
-                    prescriptions = if (fresh != null) state.prescriptions + (exerciseId to fresh) else state.prescriptions - exerciseId
-                )
-                currentWorkout = currentWorkout?.copy(exercises = exercises)
-                autosaveProgress()
+                fillFromPlan(exerciseId, picked.id)
             }
         }
     }
@@ -470,25 +460,13 @@ class WorkoutViewModel @Inject constructor(
         }
     }
 
-    /** Does not save: the caller does, once the new sets are filled in. */
-    private fun replaceExercise(oldExerciseId: String, newExercise: Exercise) {
-        // Preserve the slot UUID so shuffle memory (keyed by slot id) stays stable
-        // across swaps and LazyColumn keys don't thrash. Clear prescription/rir since
-        // those were computed for the exercise being swapped out.
-        val exercises = _uiState.value.exercises.map { workoutExercise ->
-            if (workoutExercise.id == oldExerciseId) {
-                workoutExercise.copy(
-                    exercise = newExercise,
-                    sets = emptyRow,
-                    rir = null,
-                    prescription = null,
-                )
-            } else {
-                workoutExercise
-            }
-        }
-        val state = _uiState.value
-        _uiState.value = state.copy(exercises = exercises, fixing = state.fixWithout(oldExerciseId), rest = state.restWithout(oldExerciseId))
+    /** Plans an exercise that is already on screen. Its row can be used, removed or swapped before the plan is there. */
+    private suspend fun fillFromPlan(slotId: String, pickedId: String) {
+        val plan = planOrNothing(_uiState.value.exercises)[slotId]
+        val filled = _uiState.value.withPlan(slotId, pickedId, plan) ?: return
+        _uiState.value = filled
+        currentWorkout = currentWorkout?.copy(exercises = filled.exercises)
+        autosaveProgress()
     }
 
     fun removeExercise(exerciseId: String) {
@@ -511,15 +489,11 @@ class WorkoutViewModel @Inject constructor(
                 exercise = exercise,
                 sets = emptyRow
             )
-            val plan = planOrNothing(_uiState.value.exercises + newWorkoutExercise)
-                .filterKeys { it == newWorkoutExercise.id }
-            val added = prefill(listOf(newWorkoutExercise), plan).single()
-            // Read state again: the user may have finished a set while the plan was loading.
+            // Shown and stored before it is planned, so saving right after the pick can't lose it.
             val state = _uiState.value
-            val exercises = state.exercises + added
-            currentWorkout = currentWorkout?.copy(exercises = exercises)
-            _uiState.value = state.copy(exercises = exercises, prescriptions = state.prescriptions + plan)
+            _uiState.value = state.copy(exercises = state.exercises + newWorkoutExercise)
             autosaveProgress()
+            fillFromPlan(newWorkoutExercise.id, exercise.id)
         }
     }
 
@@ -901,6 +875,29 @@ data class WorkoutUiState(
         )
     }
 
+    /**
+     * Puts another exercise in the slot. The slot keeps its id, so that recent picks stay with it, but
+     * the plan and the reserve answer were about the old exercise. They go in the same step, or its
+     * weight would be shown for the new one. The row stays empty until [withPlan].
+     */
+    fun swapped(slotId: String, exercise: Exercise) = copy(
+        exercises = exercises.map {
+            if (it.id == slotId) it.copy(exercise = exercise, sets = emptyRow, rir = null, prescription = null) else it
+        },
+        prescriptions = prescriptions - slotId, fixing = fixWithout(slotId), rest = restWithout(slotId)
+    )
+
+    /**
+     * Fills a new exercise's row once its plan is there. Null when the plan came too late: the slot was
+     * swapped again or is gone. A row that was typed in or finished by then stays, and without the plan,
+     * whose labels are for other rows.
+     */
+    fun withPlan(slotId: String, pickedId: String, plan: WorkoutPrescription?): WorkoutUiState? {
+        val filled = SetPrefiller.fillSwapped(exercises, slotId, pickedId, plan) ?: return null
+        if (plan == null || exercises.none { it.id == slotId && SetPrefiller.isUntouched(it.sets) }) return this
+        return copy(exercises = filled, prescriptions = prescriptions + (slotId to plan))
+    }
+
     fun fixWithout(exerciseId: String): SetFix? = fixing?.takeIf { it.exerciseId != exerciseId }
 
     private fun setAt(exerciseId: String, index: Int): WorkoutSet? = exercises.firstOrNull { it.id == exerciseId }?.sets?.getOrNull(index)
@@ -917,6 +914,8 @@ data class WorkoutUiState(
     fun typeOf(exerciseId: String, index: Int): SetType =
         prescriptions[exerciseId]?.sets?.getOrNull(index)?.setType ?: SetType.WORKING
 }
+
+private val emptyRow = listOf(WorkoutSet(reps = 0, weight = 0f))
 
 private const val SAVE_FAILED_MESSAGE = "Couldn't save your workout. Try again."
 private const val SHUFFLE_CANCELLED_MESSAGE = "Shuffle cancelled because the workout changed."

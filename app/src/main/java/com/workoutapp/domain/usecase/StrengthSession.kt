@@ -14,14 +14,15 @@ object SetPrefiller {
     fun fromPrescription(p: WorkoutPrescription, equipment: String = ""): List<WorkoutSet> =
         p.sets.map { WorkoutSet(reps = it.targetRepsMax, weight = roundLoad(it.recommendedWeight ?: 0f, equipment)) }
 
-    /** Fills only the single empty row a workout starts with. Anything logged or typed is left alone. */
-    fun prefill(sets: List<WorkoutSet>, p: WorkoutPrescription, equipment: String = ""): List<WorkoutSet> {
-        val untouched = sets.size <= 1 && sets.none { it.completed || it.weight > 0f || it.reps > 0 }
-        return if (untouched && p.sets.isNotEmpty()) fromPrescription(p, equipment) else sets
-    }
+    /** The single empty row a workout starts with. */
+    fun isUntouched(sets: List<WorkoutSet>): Boolean = sets.size <= 1 && sets.none { it.completed || it.weight > 0f || it.reps > 0 }
+
+    /** Fills only an untouched row. Anything logged or typed is left alone. */
+    fun prefill(sets: List<WorkoutSet>, p: WorkoutPrescription, equipment: String = ""): List<WorkoutSet> =
+        if (isUntouched(sets) && p.sets.isNotEmpty()) fromPrescription(p, equipment) else sets
 
     /**
-     * Fills a swapped slot from the plan for the exercise picked for it. A slot keeps its id across
+     * Fills a swapped or added slot from the plan for the exercise picked for it. A slot keeps its id across
      * swaps, so this is null when the plan came too late: the slot was swapped again or is gone.
      * Without a plan the slot keeps its empty row, which can still be filled in by hand.
      */

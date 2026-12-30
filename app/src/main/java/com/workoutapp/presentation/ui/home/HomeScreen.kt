@@ -64,12 +64,18 @@ import java.util.Locale
 fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel(),
     stravaAuthViewModel: com.workoutapp.presentation.settings.StravaAuthViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
+    hevyImportViewModel: com.workoutapp.presentation.viewmodel.HevyImportViewModel = hiltViewModel(),
     onStartWorkout: (Long, GymWorkoutStyle, WorkoutType?, WorkoutFormat?) -> Unit,
     onNavigateToSettings: () -> Unit = {}
 ) {
     val recentWorkouts by viewModel.recentWorkouts.collectAsState()
     val importState by viewModel.importState.collectAsState()
     val stravaAuthState by stravaAuthViewModel.authState.collectAsState()
+    val hevyState by hevyImportViewModel.state.collectAsState()
+    // Hevy shares its export as text/csv, but file apps often report it as something else.
+    val hevyFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let(hevyImportViewModel::open)
+    }
     val gyms by viewModel.gyms.collectAsState()
     val selectedGymId by viewModel.selectedGymId.collectAsState()
     val nextWorkoutType by viewModel.nextWorkoutType.collectAsState()
@@ -195,6 +201,7 @@ fun HomeScreen(
                                 onClick = { showSettingsMenu = false; if (connected) stravaAuthViewModel.disconnect() else onNavigateToSettings() }
                             )
                             DropdownMenuItem(text = { Text("Export workouts") }, onClick = { showSettingsMenu = false; viewModel.exportWorkouts() })
+                            DropdownMenuItem(text = { Text("Import from Hevy") }, onClick = { showSettingsMenu = false; hevyFilePicker.launch("*/*") })
                         }
                     }
                 )
@@ -234,5 +241,6 @@ fun HomeScreen(
             }
         )
     }
+    HevyImportDialog(hevyState, hevyImportViewModel::toggle, hevyImportViewModel::confirm, hevyImportViewModel::dismiss)
     if (showImportDialog) ImportResultDialog(importState) { showImportDialog = false; viewModel.resetImportState() }
 }

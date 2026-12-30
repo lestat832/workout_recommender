@@ -148,7 +148,7 @@ fun HomeScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 resumeTick++
-                viewModel.refreshWeek()
+                viewModel.refreshForToday()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -206,7 +206,7 @@ fun HomeScreen(
                         onDateOffset = {
                             testDateOffset = it
                             prefs.edit().putInt("date_offset", it).apply()
-                            viewModel.refreshWeek()
+                            viewModel.refreshForToday()
                         },
                         onPickCsv = { csvFilePicker.launch("*/*") }
                     )

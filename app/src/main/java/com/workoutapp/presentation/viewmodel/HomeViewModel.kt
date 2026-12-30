@@ -22,6 +22,7 @@ import com.workoutapp.domain.usecase.ImportWorkoutUseCase
 import com.workoutapp.domain.usecase.WeekDay
 import com.workoutapp.domain.usecase.WeekStrip
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -87,15 +88,37 @@ class HomeViewModel @Inject constructor(
 
     private var refreshWeekJob: Job? = null
 
+    // Workout dates from the last successful refresh, for when a later one fails.
+    private var weekDates: List<java.util.Date> = emptyList()
+
+    // When the next-workout preview was last recomputed.
+    private var previewedAt: java.util.Date? = null
+
+    /**
+     * Call when the screen resumes or the debug date offset changes. The preview depends on the
+     * day (a new week starts over), but on the same day it is left alone so a Skip holds.
+     */
+    fun refreshForToday() {
+        refreshWeek()
+        previewedAt?.let { if (!isSameDay(it, effectiveNow())) updateNextType(_selectedGymId.value) }
+    }
+
     /** All gyms, so a home session still counts while the gym tab is selected. */
-    fun refreshWeek() {
+    private fun refreshWeek() {
         // Cancel the previous refresh so an older result cannot land after a newer one.
         refreshWeekJob?.cancel()
         refreshWeekJob = viewModelScope.launch {
             val now = effectiveNow()
             val since = WeekStrip.monday(now)
-            val dates = workoutRepository.getCompletedWorkoutSummariesSince(since).map { it.date }
-            _week.value = WeekStrip.build(now, dates)
+            try {
+                weekDates = workoutRepository.getCompletedWorkoutSummariesSince(since).map { it.date }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep the last known dates: build() ignores any from an earlier week.
+                android.util.Log.w("FortisLupus", "Week strip refresh failed", e)
+            }
+            _week.value = WeekStrip.build(now, weekDates)
         }
     }
 
@@ -158,6 +181,7 @@ class HomeViewModel @Inject constructor(
 
     private fun updateNextType(gymId: Long?) {
         if (gymId == null) return
+        previewedAt = effectiveNow()
         // Update the style first so HomeScreen can branch the card even before
         // the predict call resolves.
         val style = _gyms.value.firstOrNull { it.id == gymId }?.workoutStyle

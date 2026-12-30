@@ -92,6 +92,8 @@ class InitializeExercisesUseCase @Inject constructor(
         private const val KEY_HOME_GYM_POOL_EXPANSION_9_SEEDED = "home_gym_pool_expansion_9_seeded"
         private const val KEY_HOME_GYM_AMRAP_20260422_SEEDED = "home_gym_amrap_20260422_seeded"
         private const val KEY_HOME_GYM_AMRAP_20260427_SEEDED = "home_gym_amrap_20260427_seeded"
+        const val KEY_INNER_OUTER_THIGH_MERGED = "inner_outer_thigh_merged"
+        const val KEY_PROFILE_REBUILD_NEEDED = "profile_rebuild_needed"
 
         private val EXERCISE_NAME_FIX_IDS = setOf(
             "custom_row_200_400m",
@@ -481,6 +483,22 @@ class InitializeExercisesUseCase @Inject constructor(
 
             safeRun(KEY_HOME_GYM_AMRAP_20260427_SEEDED) {
                 seedHomeGymAmrap20260427()
+            }
+
+            // A trailing space in the Hevy name kept this apart from the leg exercise and counted it as chest.
+            // Keep this the last seeding step: the Hevy import waits for its flag.
+            safeRun(KEY_INNER_OUTER_THIGH_MERGED) {
+                prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, true).commit()
+                workoutRepository.mergeExercise("hevy_inner___outer_thigh_", "v2_83")
+            }
+            // Left set if the app closed between changing history and rebuilding the profile.
+            if (prefs.getBoolean(KEY_PROFILE_REBUILD_NEEDED, false)) {
+                try {
+                    profileComputerUseCase.recomputeFullProfile()
+                    prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, false).apply()
+                } catch (e: Exception) {
+                    android.util.Log.e("InitExercises", "Profile rebuild failed, will retry next launch", e)
+                }
             }
 
             Result.success(null)

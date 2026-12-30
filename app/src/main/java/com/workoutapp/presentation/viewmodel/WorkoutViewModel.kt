@@ -67,6 +67,11 @@ class WorkoutViewModel @Inject constructor(
     private val saveMutex = Mutex()
     private var closed = false
 
+    // True only once this workout's exercises have reached the UI state (restored or newly
+    // generated). Until then the stored copy is the only complete one, so nothing may delete
+    // or overwrite it: a Back press mid-restore, or a restore that threw, must leave it alone.
+    private var exercisesShown = false
+
     // Per-slot history of recent shuffle picks. Keyed by WorkoutExercise.id (stable across
     // swaps after replaceExercise preserves the slot UUID). Used to bias the candidate pool
     // away from exercises that just cycled through so repeated taps actually vary.
@@ -96,6 +101,7 @@ class WorkoutViewModel @Inject constructor(
                         prescriptions = prescriptions,
                         fatigueWarning = fatigueWarning
                     )
+                    exercisesShown = true
                     return@launch
                 }
 
@@ -148,6 +154,7 @@ class WorkoutViewModel @Inject constructor(
                     prescriptions = prescriptions,
                     fatigueWarning = fatigueWarning
                 )
+                exercisesShown = true
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -458,8 +465,11 @@ class WorkoutViewModel @Inject constructor(
         viewModelScope.launch {
             saveMutex.withLock {
                 if (closed) return@withLock
-                currentWorkout?.let { workout ->
-                    deleteWorkoutUseCase(workout.id)
+                // Leave the screen either way, but only delete a workout the screen has loaded.
+                if (exercisesShown) {
+                    currentWorkout?.let { workout ->
+                        deleteWorkoutUseCase(workout.id)
+                    }
                 }
                 closed = true
                 _uiState.value = _uiState.value.copy(isCompleted = true)
@@ -471,9 +481,14 @@ class WorkoutViewModel @Inject constructor(
         viewModelScope.launch {
             saveMutex.withLock {
                 if (closed) return@withLock
-                val workout = currentWorkout ?: return@withLock
+                val workout = currentWorkout
                 val state = _uiState.value
-                if (state.isLoading || state.exercises.isEmpty()) return@withLock
+                if (workout == null || !exercisesShown || state.isLoading || state.exercises.isEmpty()) {
+                    // Nothing trustworthy to write: leave the screen and keep the stored copy.
+                    closed = true
+                    _uiState.value = state.copy(isCompleted = true)
+                    return@withLock
+                }
                 // Sanitize RIR first (strip to null on incomplete exercises),
                 // then transactional replace (clears stale rows from shuffled-out
                 // exercises before inserting the sanitized current set).
@@ -504,7 +519,7 @@ class WorkoutViewModel @Inject constructor(
     fun autosaveProgress() {
         viewModelScope.launch {
             saveMutex.withLock {
-                if (closed) return@withLock
+                if (closed || !exercisesShown) return@withLock
                 val workout = currentWorkout ?: return@withLock
                 val state = _uiState.value
                 if (state.isLoading || state.exercises.isEmpty()) return@withLock
@@ -560,7 +575,7 @@ class WorkoutViewModel @Inject constructor(
     fun completeWorkout() {
         viewModelScope.launch {
             saveMutex.withLock {
-                if (closed) return@withLock
+                if (closed || !exercisesShown) return@withLock
                 currentWorkout?.let { workout ->
                     // Sanitize RIR first, then transactional replace for atomicity.
                     val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)

@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -33,6 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -284,11 +286,13 @@ private fun Stepper(
 }
 
 /** A number with its unit on the same baseline. It shrinks to fit, but its height stays, so both steppers line up. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun BigNumberField(
     name: String, unit: String, text: String, saved: String, decimals: Boolean, onFocus: (Boolean) -> Unit, onType: (String) -> Unit
 ) {
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val requester = remember { FocusRequester() }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -296,7 +300,7 @@ private fun BigNumberField(
     val shown = text.ifEmpty { saved }
     // The digits are already huge, so they follow the space available and not the system text size.
     BoxWithConstraints(
-        Modifier.fillMaxWidth().height(76.dp).pointerInput(Unit) { detectTapGestures { requester.requestFocus() } },
+        Modifier.fillMaxWidth().height(76.dp).pointerInput(Unit) { detectTapGestures { requester.requestFocus(); keyboard?.show() } },
         contentAlignment = Alignment.BottomCenter
     ) {
         val room = constraints.maxWidth - measurer.measure(unit, unitStyle).size.width - with(density) { 10.dp.roundToPx() }

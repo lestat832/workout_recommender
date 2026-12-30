@@ -25,6 +25,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -80,7 +84,7 @@ fun RestScreen(
         Column(Modifier.padding(horizontal = 20.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 // At zero there is nothing left to take off, and restarting the timer would vibrate again.
-                PanelButton("− 15 sec", { if (rest.remainingMs(now) > 0) onAdjust(-15_000) }, Modifier.weight(1f), height = 56.dp)
+                PanelButton("− 15 sec", { onAdjust(-15_000) }, Modifier.weight(1f), height = 56.dp, enabled = rest.remainingMs(now) > 0)
                 PanelButton("+ 15 sec", { onAdjust(15_000) }, Modifier.weight(1f), height = 56.dp)
             }
             WolfButton(startLabel, onDone, Modifier.fillMaxWidth(), height = 64.dp)
@@ -105,7 +109,13 @@ private fun MoonDial(remaining: Long, total: Long, size: Dp) {
     ) {
         Image(painterResource(R.drawable.moon), null, Modifier.fillMaxSize().padding(size / 17).clip(CircleShape))
         // Sized from the moon and not the system text size, so the time never runs past its edge.
-        Text("%d:%02d".format(seconds / 60, seconds % 60), style = display(with(LocalDensity.current) { (size * 0.33f).toSp() }), color = Ink, maxLines = 1)
+        val time = "%d:%02d".format(seconds / 60, seconds % 60)
+        // TalkBack speaks up once, when the rest is over, and not every second.
+        val spoken = Modifier.semantics {
+            contentDescription = if (seconds == 0) "Rest is over" else "$time left"
+            if (seconds == 0) liveRegion = LiveRegionMode.Polite
+        }
+        Text(time, spoken, style = display(with(LocalDensity.current) { (size * 0.33f).toSp() }), color = Ink, maxLines = 1)
     }
 }
 

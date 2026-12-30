@@ -48,13 +48,14 @@ fun WolfButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 @Composable
 fun PanelButton(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    selected: Boolean = false, container: Color = NightRaised, height: Dp = 48.dp, icon: ImageVector? = null
+    selected: Boolean = false, container: Color = NightRaised, height: Dp = 48.dp, icon: ImageVector? = null, enabled: Boolean = true
 ) {
     Row(
         modifier
             .heightIn(min = height)
+            .alpha(if (enabled) 1f else 0.4f)
             .background(if (selected) WolfBlue else container)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
     ) {

@@ -38,9 +38,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -207,7 +209,7 @@ fun MessageStrip(message: String?) {
 
 @Composable
 private fun SetRow(label: String, text: String, completed: Boolean, dim: Boolean, onReopen: () -> Unit) {
-    val tap = if (completed) Modifier.clickable(onClickLabel = "Fix this set", onClick = onReopen) else Modifier
+    val tap = if (completed) Modifier.clickable(onClickLabel = "Fix this set", role = Role.Button, onClick = onReopen) else Modifier
     Column(tap) {
         Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.width(112.dp), color = TextMuted, style = MaterialTheme.typography.labelLarge)
@@ -279,8 +281,8 @@ private fun Stepper(
             }
         )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StepButton(false, "Less ${name.lowercase()}") { focus.clearFocus(); onChange((value - step).coerceAtLeast(0f)) }
-            StepButton(true, "More ${name.lowercase()}") { focus.clearFocus(); onChange(value + step) }
+            StepButton(false, "Less ${name.lowercase()}", spoken) { focus.clearFocus(); onChange((value - step).coerceAtLeast(0f)) }
+            StepButton(true, "More ${name.lowercase()}", spoken) { focus.clearFocus(); onChange(value + step) }
         }
     }
 }
@@ -334,9 +336,10 @@ private fun BigNumberField(
 }
 
 @Composable
-private fun RowScope.StepButton(plus: Boolean, description: String, onClick: () -> Unit) {
+private fun RowScope.StepButton(plus: Boolean, description: String, value: String, onClick: () -> Unit) {
     Box(
-        Modifier.weight(1f).height(48.dp).background(NightRaised).clickable(role = Role.Button, onClick = onClick),
+        Modifier.weight(1f).height(48.dp).background(NightRaised).clickable(role = Role.Button, onClick = onClick)
+            .semantics { stateDescription = value },
         contentAlignment = Alignment.Center
     ) {
         if (plus) Icon(Icons.Default.Add, description) else Icon(painterResource(R.drawable.ic_minus), description, Modifier.size(24.dp))
@@ -357,7 +360,7 @@ private fun ReservePicker(selected: Int?, modifier: Modifier, onSelect: (Int?) -
                             Modifier.weight(1f).height(64.dp).background(if (on) WolfBlue else NightRaised)
                                 .selectable(selected = on, role = Role.RadioButton) { onSelect(if (on) null else n) },
                             contentAlignment = Alignment.Center
-                        ) { Text("$n", style = display(34.sp), color = if (on) Ink else TextPrimary) }
+                        ) { Text("$n", Modifier.clearAndSetSemantics { contentDescription = if (n == 1) "1 more rep" else "$n more reps" }, style = display(34.sp), color = if (on) Ink else TextPrimary) }
                     }
                 }
             }
@@ -369,7 +372,7 @@ private fun ReservePicker(selected: Int?, modifier: Modifier, onSelect: (Int?) -
 @Composable
 private fun OtherExercise(exercise: WorkoutExercise, onOpen: () -> Unit) {
     val done = exercise.sets.count { it.completed }
-    Column(Modifier.clickable(onClick = onOpen)) {
+    Column(Modifier.clickable(role = Role.Button, onClick = onOpen)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(exercise.exercise.name, style = MaterialTheme.typography.titleMedium)

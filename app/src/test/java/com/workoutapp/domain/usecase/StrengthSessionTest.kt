@@ -77,6 +77,31 @@ class StrengthSessionTest {
         assertNull(SetPrefiller.fillSwapped(emptyList(), "s1", "a", plan))
     }
 
+    @Test fun `a swap without a plan leaves a usable empty row`() {
+        val slots = listOf(ex("a", listOf(open(0, 0f))).inSlot("s1"), ex("b", listOf(done(8, 50f))).inSlot("s2"))
+        assertEquals(slots, SetPrefiller.fillSwapped(slots, "s1", "a", null))
+        assertNull(SetPrefiller.fillSwapped(slots, "s1", "older", null))
+    }
+
+    @Test fun `a set finished after the tap on swap is noticed`() {
+        val before = listOf(done(8, 100f), open(8, 100f))
+        assertFalse(SetFlow.gainedFinishedSet(before, before))
+        assertFalse("another open set", SetFlow.gainedFinishedSet(before, before + open(8, 100f)))
+        assertTrue(SetFlow.gainedFinishedSet(before, listOf(done(8, 100f), done(8, 100f))))
+        assertTrue(SetFlow.gainedFinishedSet(listOf(open(8, 100f)), listOf(done(8, 100f))))
+    }
+
+    @Test fun `a finished set cannot lose its reps or its weight`() {
+        fun can(set: WorkoutSet, reps: Int, weight: Float, equipment: String = "Barbell") = SetFlow.canChange(set, equipment, reps, weight)
+        assertFalse(can(done(8, 155f), 0, 155f))
+        assertFalse(can(done(8, 155f), 8, 0f))
+        assertFalse(can(done(8, 45f), 8, 0f, "EZ Bar"))
+        assertTrue(can(done(8, 155f), 6, 150f))
+        assertTrue("no weight needed", can(done(8, 10f), 8, 0f, "Bodyweight"))
+        assertTrue("not finished yet", can(open(8, 155f), 0, 0f))
+        assertTrue("stored without a weight, reps can still be fixed", can(done(8, 0f), 6, 0f))
+    }
+
     @Test fun `an added set repeats the last finished working set`() {
         val types = listOf(SetType.WARMUP, SetType.RAMP, SetType.WORKING, SetType.WORKING)
         fun next(vararg sets: WorkoutSet) = SetFlow.nextSet(sets.toList()) { types.getOrElse(it) { SetType.WORKING } }

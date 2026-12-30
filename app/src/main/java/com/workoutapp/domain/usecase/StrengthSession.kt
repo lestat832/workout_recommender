@@ -23,11 +23,13 @@ object SetPrefiller {
     /**
      * Fills a swapped slot from the plan for the exercise picked for it. A slot keeps its id across
      * swaps, so this is null when the plan came too late: the slot was swapped again or is gone.
+     * Without a plan the slot keeps its empty row, which can still be filled in by hand.
      */
     fun fillSwapped(
-        exercises: List<WorkoutExercise>, slotId: String, pickedId: String, p: WorkoutPrescription
+        exercises: List<WorkoutExercise>, slotId: String, pickedId: String, p: WorkoutPrescription?
     ): List<WorkoutExercise>? {
         if (exercises.none { it.id == slotId && it.exercise.id == pickedId }) return null
+        if (p == null) return exercises
         return exercises.map { if (it.id == slotId) it.copy(sets = prefill(it.sets, p, it.exercise.equipment)) else it }
     }
 }
@@ -58,6 +60,17 @@ object SetFlow {
         val template = working.lastOrNull { it.completed } ?: working.lastOrNull() ?: sets.lastOrNull()
         return template?.copy(completed = false) ?: WorkoutSet(reps = 0, weight = 0f)
     }
+
+    /** A finished set goes to history as it is, so it can't lose its reps, or its weight on a loaded lift. */
+    fun canChange(set: WorkoutSet, equipment: String, reps: Int, weight: Float): Boolean = when {
+        !set.completed -> true
+        reps < 1 -> false
+        else -> weight > 0f || set.weight == 0f || !isLoadedLift(equipment)
+    }
+
+    /** True when a set was finished since [before]. Nobody has agreed to clear that one. */
+    fun gainedFinishedSet(before: List<WorkoutSet>, now: List<WorkoutSet>): Boolean =
+        now.count { it.completed } > before.count { it.completed }
 
     /** Null when no rest is due: the exercise is done, or an earlier set was only being corrected. */
     fun restSeconds(sets: List<WorkoutSet>, index: Int, type: SetType): Int? = when {

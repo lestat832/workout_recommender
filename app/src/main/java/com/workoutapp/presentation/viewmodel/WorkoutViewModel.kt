@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit
 import com.workoutapp.domain.repository.TrainingProfileRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,12 +96,10 @@ class WorkoutViewModel @Inject constructor(
     // away from exercises that just cycled through so repeated taps actually vary.
     private val shuffleMemory: MutableMap<String, ArrayDeque<String>> = mutableMapOf()
 
-    init {
-        startWorkout()
-    }
+    private val starting: Job = startWorkout()
 
-    private fun startWorkout() {
-        viewModelScope.launch {
+    private fun startWorkout(): Job {
+        return viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
 
             try {
@@ -413,21 +412,23 @@ class WorkoutViewModel @Inject constructor(
                         "poolAfterMemory=${poolAfterMemory.size}")
             }
 
-            // The slot may have been removed or replaced while the candidates were loading.
-            val slotExists = _uiState.value.exercises.any { it.id == exerciseId }
-            if (slotExists && pool.isNotEmpty()) {
+            // The slot may have been removed or replaced while the candidates were loading, or the
+            // user may have finished a set in it, which a swap would clear without asking.
+            val slot = _uiState.value.exercises.firstOrNull { it.id == exerciseId } ?: return@launch
+            if (SetFlow.gainedFinishedSet(before = currentExercise.sets, now = slot.sets)) return@launch
+            if (pool.isNotEmpty()) {
                 val picked = pool.random()
                 memory.addLast(picked.id)
                 while (memory.size > SHUFFLE_MEMORY_WINDOW) memory.removeFirst()
                 replaceExercise(exerciseId, picked)
                 // Only this slot gets a new plan. The others keep theirs, whose rows may have been
                 // removed along with a set.
-                val fresh = buildPrescriptions(_uiState.value.exercises)[exerciseId] ?: return@launch
+                val fresh = planOrNothing(_uiState.value.exercises)[exerciseId]
                 val state = _uiState.value
                 val exercises = SetPrefiller.fillSwapped(state.exercises, exerciseId, picked.id, fresh) ?: return@launch
                 _uiState.value = state.copy(
                     exercises = exercises,
-                    prescriptions = state.prescriptions + (exerciseId to fresh)
+                    prescriptions = if (fresh != null) state.prescriptions + (exerciseId to fresh) else state.prescriptions - exerciseId
                 )
                 currentWorkout = currentWorkout?.copy(exercises = exercises)
                 autosaveProgress()
@@ -455,7 +456,7 @@ class WorkoutViewModel @Inject constructor(
                     sets = emptyRow
                 )
             }
-            val prescriptions = buildPrescriptions(newWorkoutExercises)
+            val prescriptions = planOrNothing(newWorkoutExercises)
             val exercises = prefill(newWorkoutExercises, prescriptions)
             currentWorkout = workout.copy(exercises = exercises)
             _uiState.value = _uiState.value.copy(
@@ -500,28 +501,38 @@ class WorkoutViewModel @Inject constructor(
     }
     
     fun addExerciseToWorkout(exercise: Exercise) {
-        val workoutId = currentWorkout?.id ?: return
-        
-        val newWorkoutExercise = WorkoutExercise(
-            id = UUID.randomUUID().toString(),
-            workoutId = workoutId,
-            exercise = exercise,
-            sets = emptyRow
-        )
-        
         viewModelScope.launch {
-            val plan = buildPrescriptions(_uiState.value.exercises + newWorkoutExercise)[newWorkoutExercise.id]
-                ?: return@launch
-            val added = newWorkoutExercise.copy(
-                sets = SetPrefiller.prefill(newWorkoutExercise.sets, plan, exercise.equipment)
+            // After Android restarted the app on the Add exercise screen, the workout is still loading.
+            starting.join()
+            if (!exercisesShown) return@launch
+            val workoutId = currentWorkout?.id ?: return@launch
+
+            val newWorkoutExercise = WorkoutExercise(
+                id = UUID.randomUUID().toString(),
+                workoutId = workoutId,
+                exercise = exercise,
+                sets = emptyRow
             )
+            val plan = planOrNothing(_uiState.value.exercises + newWorkoutExercise)
+                .filterKeys { it == newWorkoutExercise.id }
+            val added = prefill(listOf(newWorkoutExercise), plan).single()
             // Read state again: the user may have finished a set while the plan was loading.
             val state = _uiState.value
             val exercises = state.exercises + added
             currentWorkout = currentWorkout?.copy(exercises = exercises)
-            _uiState.value = state.copy(exercises = exercises, prescriptions = state.prescriptions + (added.id to plan))
+            _uiState.value = state.copy(exercises = exercises, prescriptions = state.prescriptions + plan)
             autosaveProgress()
         }
+    }
+
+    /** For changes to a workout that is already open. Without a plan the exercise can still be filled in by hand. */
+    private suspend fun planOrNothing(exercises: List<WorkoutExercise>): Map<String, WorkoutPrescription> = try {
+        buildPrescriptions(exercises)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e("FortisLupus", "Could not plan the changed workout", e)
+        emptyMap()
     }
 
     /**

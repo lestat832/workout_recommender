@@ -2,7 +2,7 @@ package com.workoutapp.presentation.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Sampled from the wolf artwork. Mirrors colors.xml.
+// Sampled from the wolf artwork. Matches colors.xml except the red, which is lighter here.
 val NightBg = Color(0xFF10161B)
 val NightSurface = Color(0xFF1C252D)
 val NightRaised = Color(0xFF28343F)

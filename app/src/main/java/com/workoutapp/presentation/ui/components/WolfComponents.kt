@@ -73,7 +73,7 @@ fun WolfIconButton(@DrawableRes icon: Int, description: String, onClick: () -> U
     IconButton(onClick = onClick) { Icon(painterResource(icon), description, Modifier.size(24.dp), tint = tint) }
 }
 
-/** Full-screen frame: background, system bar and keyboard insets, title bar. */
+/** Full-screen frame: background, system bar insets, title bar. MainActivity's root adds the keyboard inset. */
 @Composable
 fun WolfScreen(
     title: String,

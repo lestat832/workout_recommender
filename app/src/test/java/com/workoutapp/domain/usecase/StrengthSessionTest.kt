@@ -1,0 +1,94 @@
+package com.workoutapp.domain.usecase
+
+import com.workoutapp.domain.model.*
+import com.workoutapp.domain.model.Set as WorkoutSet
+import org.junit.Assert.*
+import org.junit.Test
+
+class StrengthSessionTest {
+    private fun rx(type: SetType, reps: Int, weight: Float?) = SetPrescription(type, reps - 2, reps, weight)
+    private val plan = WorkoutPrescription(
+        listOf(rx(SetType.WARMUP, 12, 95f), rx(SetType.WORKING, 8, 153.7f), rx(SetType.WORKING, 8, 153.7f)),
+        "", LoadingPattern.RAMP_AND_HOLD
+    )
+    private fun ex(id: String, sets: List<WorkoutSet>, rir: Int? = null) = WorkoutExercise(
+        id, "w", Exercise(id, id, listOf(MuscleGroup.CHEST), "Barbell", WorkoutType.PUSH), sets, rir = rir
+    )
+    private fun done(reps: Int, weight: Float) = WorkoutSet(reps, weight, true)
+    private fun open(reps: Int, weight: Float) = WorkoutSet(reps, weight, false)
+
+    @Test fun `every prescribed set is prefilled at the top of its range`() =
+        assertEquals(listOf(open(12, 95f), open(8, 155f), open(8, 155f)), SetPrefiller.fromPrescription(plan))
+
+    @Test fun `weights on a 2_5 step are kept exactly`() {
+        val p = plan.copy(sets = listOf(rx(SetType.WORKING, 10, 52.5f)))
+        assertEquals(52.5f, SetPrefiller.fromPrescription(p).single().weight)
+    }
+
+    @Test fun `kettlebell sizes are kept`() {
+        val p = plan.copy(sets = listOf(rx(SetType.WORKING, 10, 53f)))
+        assertEquals(53f, SetPrefiller.fromPrescription(p, "Kettlebell").single().weight)
+        assertEquals(55f, SetPrefiller.fromPrescription(p, "Barbell").single().weight)
+    }
+
+    @Test fun `an untouched empty row gets its full set list`() =
+        assertEquals(3, SetPrefiller.prefill(listOf(open(0, 0f)), plan).size)
+
+    @Test fun `logged sets are never replaced`() {
+        val logged = listOf(done(8, 135f))
+        assertEquals(logged, SetPrefiller.prefill(logged, plan))
+        val typed = listOf(open(8, 135f))
+        assertEquals(typed, SetPrefiller.prefill(typed, plan))
+        val repsOnly = listOf(open(17, 0f))
+        assertEquals(repsOnly, SetPrefiller.prefill(repsOnly, plan))
+    }
+
+    @Test fun `a first working weight carries to later empty sets`() {
+        val sets = listOf(open(8, 135f), open(8, 0f), open(8, 0f))
+        assertEquals(listOf(done(8, 135f), open(8, 135f), open(8, 135f)), SetFlow.finish(sets, 0, SetType.WORKING))
+    }
+
+    @Test fun `a warm-up weight does not carry`() =
+        assertEquals(0f, SetFlow.finish(listOf(open(12, 45f), open(8, 0f)), 0, SetType.WARMUP)[1].weight)
+
+    @Test fun `rest depends on set type and stops after the last set`() {
+        val sets = listOf(done(12, 95f), open(8, 155f))
+        assertEquals(60, SetFlow.restSeconds(sets, 0, SetType.WARMUP))
+        assertEquals(60, SetFlow.restSeconds(sets, 0, SetType.RAMP))
+        assertEquals(90, SetFlow.restSeconds(sets, 0, SetType.WORKING))
+        assertNull(SetFlow.restSeconds(sets.map { it.copy(completed = true) }, 1, SetType.WORKING))
+    }
+
+    @Test fun `fixing an earlier set does not start a rest`() =
+        assertNull(SetFlow.restSeconds(listOf(done(8, 1f), done(8, 1f), open(8, 1f)), 0, SetType.WORKING))
+
+    @Test fun `history keeps only finished sets and touched exercises`() {
+        val kept = SetFlow.forHistory(listOf(ex("a", listOf(done(8, 155f), open(8, 155f)), rir = 2), ex("b", listOf(open(8, 50f)))))
+        assertEquals(listOf("a"), kept.map { it.id })
+        assertEquals(listOf(done(8, 155f)), kept.single().sets)
+        assertEquals(2, kept.single().rir)
+    }
+
+    @Test fun `rest never goes negative`() {
+        val rest = RestTimer.start(90, now = 1_000)
+        assertEquals(90_000, rest.remainingMs(1_000))
+        assertEquals(0, rest.remainingMs(500_000))
+    }
+
+    @Test fun `adjusting rest moves the end and never into the past`() {
+        val rest = RestTimer.start(60, now = 0)
+        assertEquals(75_000, rest.adjust(15_000, now = 0).remainingMs(0))
+        assertEquals(75_000, rest.adjust(15_000, now = 0).totalMs)
+        assertEquals(0, rest.adjust(-15_000, now = 50_000).remainingMs(50_000))
+        assertEquals(15_000, rest.adjust(15_000, now = 500_000).remainingMs(500_000))
+    }
+
+    @Test fun `loads read and write without losing halves`() {
+        assertEquals("155", formatLoad(155f))
+        assertEquals("52.5", formatLoad(52.5f))
+        assertEquals(52.5f, parseLoad("52,5"))
+        assertEquals(52f, parseLoad("52."))
+        assertNull(parseLoad(""))
+        assertNull(parseLoad("1.2.3"))
+    }
+}

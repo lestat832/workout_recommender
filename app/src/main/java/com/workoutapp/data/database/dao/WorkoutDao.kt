@@ -85,6 +85,13 @@ interface WorkoutDao {
         deleteWorkoutExercises(workoutId)
         if (entities.isNotEmpty()) insertWorkoutExercises(entities)
     }
+
+    /** Exercises and status together, so an interrupted save can't leave half a workout. */
+    @Transaction
+    suspend fun saveWorkout(workout: WorkoutEntity, exercises: List<WorkoutExerciseEntity>) {
+        replaceWorkoutExercises(workout.id, exercises)
+        updateWorkout(workout)
+    }
     
     @Update
     suspend fun updateWorkout(workout: WorkoutEntity)

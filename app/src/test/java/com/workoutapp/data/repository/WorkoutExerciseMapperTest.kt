@@ -9,18 +9,21 @@ import org.junit.Test
 import com.workoutapp.domain.model.Set as WorkoutSet
 
 class WorkoutExerciseMapperTest {
-    @Test fun `reps in reserve and sets survive the mapping`() {
+    @Test fun `every field survives the mapping`() {
         val sets = listOf(WorkoutSet(reps = 8, weight = 52.5f, completed = true))
         val exercise = WorkoutExercise(
             id = "slot",
             workoutId = "old",
             exercise = Exercise("row", "Row", listOf(MuscleGroup.BACK), "Dumbbell", WorkoutType.PULL),
             sets = sets,
+            prescription = "note",
             rir = 2
         )
 
         val entity = exercise.toEntity("workout")
 
+        assertEquals("slot", entity.id)
+        assertEquals("note", entity.prescription)
         assertEquals(2, entity.rir)
         assertEquals(sets, entity.sets)
         assertEquals("workout", entity.workoutId)

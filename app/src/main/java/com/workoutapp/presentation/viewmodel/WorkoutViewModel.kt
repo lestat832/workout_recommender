@@ -1,18 +1,24 @@
 package com.workoutapp.presentation.viewmodel
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.workoutapp.domain.model.*
+import com.workoutapp.domain.model.Set as WorkoutSet
 import com.workoutapp.domain.repository.ExerciseRepository
 import com.workoutapp.domain.repository.GymRepository
 import com.workoutapp.domain.repository.WorkoutRepository
 import android.util.Log
+import com.workoutapp.domain.usecase.BlockPeriodization
 import com.workoutapp.domain.usecase.DeleteWorkoutUseCase
 import com.workoutapp.domain.usecase.FatigueAwareness
 import com.workoutapp.domain.usecase.GenerateWorkoutUseCase
 import com.workoutapp.domain.usecase.ProfileComputerUseCase
+import com.workoutapp.domain.usecase.RestTimer
+import com.workoutapp.domain.usecase.SetFlow
+import com.workoutapp.domain.usecase.SetPrefiller
 import com.workoutapp.data.sync.StravaSyncManager
 import com.workoutapp.domain.usecase.StrengthSetPrescriber
 import com.workoutapp.domain.usecase.toWorkoutPrescription
@@ -62,7 +68,10 @@ class WorkoutViewModel @Inject constructor(
     val uiState: StateFlow<WorkoutUiState> = _uiState.asStateFlow()
 
     private var currentWorkout: Workout? = null
-    private var blockState: com.workoutapp.domain.usecase.BlockPeriodization.State? = null
+
+    // Known before the stored workout is read, so Discard works even when reading it fails.
+    private var storedWorkoutId: String? = null
+    private var blockState: BlockPeriodization.State? = null
     private var workoutStartTime: Long = System.currentTimeMillis()
 
     // Serialises every write of this workout. `closed` flips once the workout is completed,
@@ -96,24 +105,30 @@ class WorkoutViewModel @Inject constructor(
 
             try {
                 // Check for an existing IN_PROGRESS strength workout at this gym
-                val existingWorkout = gymId?.let { workoutRepository.getInProgressStrengthWorkout(it) }
+                storedWorkoutId = gymId?.let { workoutRepository.getInProgressStrengthWorkoutId(it) }
+                val existingWorkout = storedWorkoutId?.let { workoutRepository.getWorkoutById(it) }
                 if (existingWorkout != null && existingWorkout.exercises.isNotEmpty()) {
                     currentWorkout = existingWorkout
                     workoutStartTime = existingWorkout.date.time
+                    blockState = currentBlockState(existingWorkout.exercises)
                     val prescriptions = buildPrescriptions(existingWorkout.exercises)
+                    val restored = prefill(existingWorkout.exercises, prescriptions)
                     // Use "now" not existingWorkout.date: warning reflects current-moment
                     // recovery state, matching when the user is actually training.
                     val fatigueWarning = runCatching { computeFatigueWarning(existingWorkout.exercises) }.getOrNull()
+                    currentWorkout = existingWorkout.copy(exercises = restored)
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        exercises = existingWorkout.exercises,
+                        exercises = restored,
                         prescriptions = prescriptions,
-                        fatigueWarning = fatigueWarning
+                        fatigueWarning = fatigueWarning,
+                        restored = true
                     )
                     exercisesShown = true
                     return@launch
                 }
 
+                storedWorkoutId = null
                 val generated = generateWorkoutUseCase(gymId, typeOverride)
                 blockState = generated.blockState
                 if (generated.exercises.isEmpty()) {
@@ -140,7 +155,7 @@ class WorkoutViewModel @Inject constructor(
                             id = UUID.randomUUID().toString(),
                             workoutId = workoutId,
                             exercise = exercise,
-                            sets = listOf(com.workoutapp.domain.model.Set(reps = 0, weight = 0f, completed = false))
+                            sets = emptyRow
                         )
                     }
                 )
@@ -162,13 +177,15 @@ class WorkoutViewModel @Inject constructor(
                 if (!created) return@launch
 
                 val prescriptions = buildPrescriptions(workout.exercises)
+                val exercises = prefill(workout.exercises, prescriptions)
                 val fatigueWarning = runCatching { computeFatigueWarning(workout.exercises) }.getOrNull()
                 // runCatching swallows cancellation; if the screen is gone, clean up below instead.
                 ensureActive()
 
+                currentWorkout = workout.copy(exercises = exercises)
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    exercises = workout.exercises,
+                    exercises = exercises,
                     prescriptions = prescriptions,
                     fatigueWarning = fatigueWarning
                 )
@@ -178,7 +195,8 @@ class WorkoutViewModel @Inject constructor(
                 if (e is CancellationException) throw e
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = e.message ?: "Failed to generate workout"
+                    error = e.message ?: "Failed to generate workout",
+                    loadFailed = storedWorkoutId != null
                 )
             }
         }
@@ -202,23 +220,35 @@ class WorkoutViewModel @Inject constructor(
         }
     }
 
+    /**
+     * The training block for a restored workout, worked out as GenerateWorkoutUseCase does for a
+     * new one (real clock included). Without it a resumed deload would read as week 1.
+     */
+    private suspend fun currentBlockState(exercises: List<WorkoutExercise>): BlockPeriodization.State? {
+        val id = gymId ?: return null
+        val (start, number) = blockStateRepository.getState(id) ?: (Date() to 1)
+        val profiles = profileRepository.getExerciseProfiles(exercises.map { it.exercise.id })
+        return BlockPeriodization.computeState(
+            blockStartDate = start,
+            blockNumber = number,
+            lastWorkoutDate = workoutRepository.getLastCompletedWorkoutByGym(id)?.date,
+            plateauedExerciseCount = profiles.count { it.plateauFlag }
+        )
+    }
+
+    private fun prefill(exercises: List<WorkoutExercise>, prescriptions: Map<String, WorkoutPrescription>) =
+        exercises.map { ex ->
+            prescriptions[ex.id]?.let { ex.copy(sets = SetPrefiller.prefill(ex.sets, it, ex.exercise.equipment)) } ?: ex
+        }
+
+    private val emptyRow get() = listOf(WorkoutSet(reps = 0, weight = 0f))
+
     fun addSet(exerciseId: String) {
         val exercises = _uiState.value.exercises.map { exercise ->
             if (exercise.id == exerciseId) {
-                // Find the last completed set to copy its values
-                val lastCompletedSet = exercise.sets.lastOrNull { it.completed }
-                val newSet = if (lastCompletedSet != null) {
-                    // Copy weight and reps from last completed set
-                    com.workoutapp.domain.model.Set(
-                        reps = lastCompletedSet.reps,
-                        weight = lastCompletedSet.weight,
-                        completed = false
-                    )
-                } else {
-                    // No completed sets, use empty values
-                    com.workoutapp.domain.model.Set(reps = 0, weight = 0f, completed = false)
-                }
-                
+                // Repeat the last finished set, or the last planned one when none is finished.
+                val template = exercise.sets.lastOrNull { it.completed } ?: exercise.sets.lastOrNull()
+                val newSet = template?.copy(completed = false) ?: WorkoutSet(reps = 0, weight = 0f)
                 exercise.copy(sets = exercise.sets + newSet)
             } else {
                 exercise
@@ -240,11 +270,21 @@ class WorkoutViewModel @Inject constructor(
                 exercise
             }
         }
-        _uiState.value = _uiState.value.copy(exercises = exercises)
-        if (mutated) autosaveProgress()
+        if (!mutated) return
+        // Drop the matching plan row too, so the set labels stay aligned.
+        val state = _uiState.value
+        val prescriptions = state.prescriptions[exerciseId]?.let { p ->
+            state.prescriptions + (exerciseId to p.copy(sets = p.sets.filterIndexed { i, _ -> i != setIndex }))
+        } ?: state.prescriptions
+        _uiState.value = state.copy(exercises = exercises, prescriptions = prescriptions, fixingIndex = null)
+        autosaveProgress()
     }
 
+    /** Runs on every key press, so it does not save. The next set action or ON_PAUSE does. */
     fun updateSet(exerciseId: String, setIndex: Int, reps: Int, weight: Float) {
+        // A finished set keeps its reps while the field is empty mid-edit.
+        val target = _uiState.value.exercises.firstOrNull { it.id == exerciseId }?.sets?.getOrNull(setIndex)
+        if (target?.completed == true && reps < 1) return
         val exercises = _uiState.value.exercises.map { exercise ->
             if (exercise.id == exerciseId) {
                 exercise.copy(
@@ -260,35 +300,54 @@ class WorkoutViewModel @Inject constructor(
                 exercise
             }
         }
-        _uiState.value = _uiState.value.copy(exercises = exercises)
+        _uiState.value = _uiState.value.copy(exercises = exercises, edited = true)
     }
     
-    fun toggleSetCompletion(exerciseId: String, setIndex: Int) {
-        val exercises = _uiState.value.exercises.map { exercise ->
-            if (exercise.id == exerciseId) {
-                exercise.copy(
-                    sets = exercise.sets.mapIndexed { index, set ->
-                        if (index == setIndex) {
-                            set.copy(completed = !set.completed)
-                        } else {
-                            set
-                        }
-                    }
-                )
-            } else {
-                exercise
-            }
-        }
-        _uiState.value = _uiState.value.copy(exercises = exercises)
+    fun finishSet(exerciseId: String, index: Int) {
+        val state = _uiState.value
+        val exercise = state.exercises.firstOrNull { it.id == exerciseId } ?: return
+        if (exercise.sets.getOrNull(index)?.completed != false) return
+        val type = state.typeOf(exerciseId, index)
+        val sets = SetFlow.finish(exercise.sets, index, type)
+        _uiState.value = state.copy(
+            exercises = state.exercises.map { if (it.id == exerciseId) it.copy(sets = sets) else it },
+            activeExerciseId = exerciseId,
+            fixingIndex = null,
+            rest = SetFlow.restSeconds(sets, index, type)?.let { RestTimer.start(it, SystemClock.elapsedRealtime()) }
+        )
         autosaveProgress()
+    }
+
+    /** Opens a finished set for correction. It stays finished, so leaving it half-fixed never loses it. */
+    fun fixSet(exerciseId: String, index: Int) {
+        _uiState.value = _uiState.value.copy(activeExerciseId = exerciseId, fixingIndex = index)
+    }
+
+    fun doneFixing() {
+        _uiState.value = _uiState.value.copy(fixingIndex = null)
+        autosaveProgress()
+    }
+
+    fun openExercise(exerciseId: String) {
+        _uiState.value = _uiState.value.copy(activeExerciseId = exerciseId, fixingIndex = null)
+    }
+
+    fun adjustRest(deltaMs: Long) {
+        _uiState.value = _uiState.value.copy(rest = _uiState.value.rest?.adjust(deltaMs, SystemClock.elapsedRealtime()))
+    }
+
+    fun endRest() {
+        _uiState.value = _uiState.value.copy(rest = null)
+    }
+
+    /** Call once [WorkoutUiState.message] has been shown. */
+    fun messageShown() {
+        _uiState.value = _uiState.value.copy(message = null)
     }
 
     /**
      * Phase 4a: record user-reported reps-in-reserve for a strength exercise.
-     * State-only; persistence happens via the existing saveWorkoutProgress /
-     * completeWorkout pipeline which writes all exercises via
-     * addExerciseToWorkout (Room @Insert with REPLACE). Pass null to clear a
-     * previously-selected value.
+     * Pass null to clear a previously-selected value.
      */
     fun setRir(exerciseId: String, rir: Int?) {
         require(rir == null || rir in 0..5) { "RIR must be null or 0..5" }
@@ -296,6 +355,7 @@ class WorkoutViewModel @Inject constructor(
             if (exercise.id == exerciseId) exercise.copy(rir = rir) else exercise
         }
         _uiState.value = _uiState.value.copy(exercises = exercises)
+        autosaveProgress()
     }
 
     fun shuffleExercise(exerciseId: String) {
@@ -350,11 +410,17 @@ class WorkoutViewModel @Inject constructor(
                 memory.addLast(picked.id)
                 while (memory.size > SHUFFLE_MEMORY_WINDOW) memory.removeFirst()
                 replaceExercise(exerciseId, picked)
-                // Rebuild prescriptions so the freshly-shuffled slot reflects the new
-                // exercise's profile/history, not the stale prescription from the swap-out.
-                val updatedPrescriptions = buildPrescriptions(_uiState.value.exercises)
-                _uiState.value = _uiState.value.copy(prescriptions = updatedPrescriptions)
-                currentWorkout = currentWorkout?.copy(exercises = _uiState.value.exercises)
+                // Only this slot gets a new plan. The others keep theirs, whose rows may have been
+                // removed along with a set.
+                val fresh = buildPrescriptions(_uiState.value.exercises)[exerciseId] ?: return@launch
+                val state = _uiState.value
+                val exercises = prefill(state.exercises, mapOf(exerciseId to fresh))
+                _uiState.value = state.copy(
+                    exercises = exercises,
+                    prescriptions = state.prescriptions + (exerciseId to fresh)
+                )
+                currentWorkout = currentWorkout?.copy(exercises = exercises)
+                autosaveProgress()
             }
         }
     }
@@ -376,19 +442,26 @@ class WorkoutViewModel @Inject constructor(
                     id = UUID.randomUUID().toString(),
                     workoutId = workout.id,
                     exercise = exercise,
-                    sets = listOf(com.workoutapp.domain.model.Set(reps = 0, weight = 0f, completed = false))
+                    sets = emptyRow
                 )
             }
             val prescriptions = buildPrescriptions(newWorkoutExercises)
-            currentWorkout = workout.copy(exercises = newWorkoutExercises)
+            val exercises = prefill(newWorkoutExercises, prescriptions)
+            currentWorkout = workout.copy(exercises = exercises)
             _uiState.value = _uiState.value.copy(
-                exercises = newWorkoutExercises,
-                prescriptions = prescriptions
+                exercises = exercises,
+                prescriptions = prescriptions,
+                activeExerciseId = null,
+                rest = null,
+                edited = false,
+                restored = false,
+                fixingIndex = null
             )
             autosaveProgress()
         }
     }
 
+    /** Does not save: the caller does, once the new sets are filled in. */
     private fun replaceExercise(oldExerciseId: String, newExercise: Exercise) {
         // Preserve the slot UUID so shuffle memory (keyed by slot id) stays stable
         // across swaps and LazyColumn keys don't thrash. Clear prescription/rir since
@@ -397,7 +470,7 @@ class WorkoutViewModel @Inject constructor(
             if (workoutExercise.id == oldExerciseId) {
                 workoutExercise.copy(
                     exercise = newExercise,
-                    sets = listOf(com.workoutapp.domain.model.Set(reps = 0, weight = 0f, completed = false)),
+                    sets = emptyRow,
                     rir = null,
                     prescription = null,
                 )
@@ -405,13 +478,12 @@ class WorkoutViewModel @Inject constructor(
                 workoutExercise
             }
         }
-        _uiState.value = _uiState.value.copy(exercises = exercises)
-        autosaveProgress()
+        _uiState.value = _uiState.value.copy(exercises = exercises, fixingIndex = null)
     }
 
     fun removeExercise(exerciseId: String) {
         val exercises = _uiState.value.exercises.filter { it.id != exerciseId }
-        _uiState.value = _uiState.value.copy(exercises = exercises)
+        _uiState.value = _uiState.value.copy(exercises = exercises, fixingIndex = null)
         autosaveProgress()
     }
     
@@ -422,13 +494,22 @@ class WorkoutViewModel @Inject constructor(
             id = UUID.randomUUID().toString(),
             workoutId = workoutId,
             exercise = exercise,
-            sets = listOf(com.workoutapp.domain.model.Set(reps = 0, weight = 0f, completed = false))
+            sets = emptyRow
         )
         
-        val exercises = _uiState.value.exercises + newWorkoutExercise
-        currentWorkout = currentWorkout?.copy(exercises = exercises)
-        _uiState.value = _uiState.value.copy(exercises = exercises)
-        autosaveProgress()
+        viewModelScope.launch {
+            val plan = buildPrescriptions(_uiState.value.exercises + newWorkoutExercise)[newWorkoutExercise.id]
+                ?: return@launch
+            val added = newWorkoutExercise.copy(
+                sets = SetPrefiller.prefill(newWorkoutExercise.sets, plan, exercise.equipment)
+            )
+            // Read state again: the user may have finished a set while the plan was loading.
+            val state = _uiState.value
+            val exercises = state.exercises + added
+            currentWorkout = currentWorkout?.copy(exercises = exercises)
+            _uiState.value = state.copy(exercises = exercises, prescriptions = state.prescriptions + (added.id to plan))
+            autosaveProgress()
+        }
     }
 
     /**
@@ -499,15 +580,16 @@ class WorkoutViewModel @Inject constructor(
         return _uiState.value.exercises.map { it.exercise.id }
     }
     
-    fun cancelWorkout() {
+    /**
+     * Leaves without saving. [discard] is the user's explicit choice in the Leave dialog, and only
+     * then is a stored workout that never loaded deleted. A plain Back leaves that one alone.
+     */
+    fun cancelWorkout(discard: Boolean = false) {
         viewModelScope.launch {
             saveMutex.withLock {
                 if (closed) return@withLock
-                // Leave the screen either way, but never delete a restored workout that hasn't loaded.
-                if (exercisesShown) {
-                    currentWorkout?.let { workout ->
-                        deleteWorkoutUseCase(workout.id)
-                    }
+                if (exercisesShown || discard) {
+                    (currentWorkout?.id ?: storedWorkoutId)?.let { deleteWorkoutUseCase(it) }
                 } else {
                     deleteNewWorkout()
                 }
@@ -532,17 +614,21 @@ class WorkoutViewModel @Inject constructor(
                     _uiState.value = state.copy(isCompleted = true)
                     return@withLock
                 }
-                // Sanitize RIR first (strip to null on incomplete exercises),
-                // then transactional replace (clears stale rows from shuffled-out
-                // exercises before inserting the sanitized current set).
-                val exercisesToPersist = sanitizeRirForPersist(state.exercises)
-                workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
-
-                val incompleteWorkout = workout.copy(
-                    status = WorkoutStatus.INCOMPLETE,
-                    exercises = exercisesToPersist
-                )
-                workoutRepository.updateWorkout(incompleteWorkout)
+                try {
+                    workoutRepository.saveWorkout(
+                        workout.copy(
+                            status = WorkoutStatus.INCOMPLETE,
+                            exercises = sanitizeRirForPersist(state.exercises)
+                        )
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Not closed: the workout stays open and saving can be tried again.
+                    Log.e("FortisLupus", "Could not save the workout", e)
+                    _uiState.value = _uiState.value.copy(message = SAVE_FAILED_MESSAGE)
+                    return@withLock
+                }
                 closed = true
 
                 _uiState.value = _uiState.value.copy(isCompleted = true)
@@ -558,6 +644,7 @@ class WorkoutViewModel @Inject constructor(
      * Diverges from saveWorkoutProgress() in two critical ways:
      *   - Does NOT flip status to INCOMPLETE (that would break IN_PROGRESS restore)
      *   - Does NOT set isCompleted = true (that would navigate away from screen)
+     * A failure is only logged: the user did not ask for this save.
      */
     fun autosaveProgress() {
         viewModelScope.launch {
@@ -566,11 +653,13 @@ class WorkoutViewModel @Inject constructor(
                 val workout = currentWorkout ?: return@withLock
                 val state = _uiState.value
                 if (state.isLoading || state.exercises.isEmpty()) return@withLock
-                // Sanitize first so stale RIR on incomplete exercises never lands
-                // in Room, then transactional replace to clear shuffled-out rows.
-                val exercisesToPersist = sanitizeRirForPersist(state.exercises)
-                workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
-                workoutRepository.updateWorkout(workout.copy(exercises = exercisesToPersist))
+                try {
+                    workoutRepository.saveWorkout(workout.copy(exercises = sanitizeRirForPersist(state.exercises)))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("FortisLupus", "Autosave failed", e)
+                }
             }
         }
     }
@@ -622,9 +711,9 @@ class WorkoutViewModel @Inject constructor(
     fun completeWorkout() {
         if (!exercisesShown) return
         val workout = currentWorkout ?: return
-        // Sanitize RIR first, then transactional replace for atomicity.
-        val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
-        if (exercisesToPersist.none { exercise -> exercise.sets.any { it.completed } }) return
+        // Drop unfinished rows first, so stopping early keeps the reps-in-reserve answer.
+        val exercisesToPersist = sanitizeRirForPersist(SetFlow.forHistory(_uiState.value.exercises))
+        if (exercisesToPersist.isEmpty()) return
 
         viewModelScope.launch {
             saveMutex.withLock {
@@ -638,40 +727,44 @@ class WorkoutViewModel @Inject constructor(
                     durationMinutes = durationMin
                 )
                 try {
-                    workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
-                    workoutRepository.updateWorkout(completedWorkout)
+                    workoutRepository.saveWorkout(completedWorkout)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // Not closed: the workout is still in progress and Complete can be tapped again.
                     Log.e("FortisLupus", "Could not complete the workout", e)
+                    _uiState.value = _uiState.value.copy(message = SAVE_FAILED_MESSAGE)
                     return@withLock
                 }
                 closed = true
 
-                try {
-                    updateAfterCompletion(completedWorkout)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // The workout itself is saved, so still leave the screen.
-                    Log.e("FortisLupus", "Follow-up after completing the workout failed", e)
-                }
-
+                updateAfterCompletion(completedWorkout)
                 _uiState.value = _uiState.value.copy(isCompleted = true)
             }
         }
     }
 
+    /** The workout itself is saved by now, so a step that fails is logged and the rest still run. */
     private suspend fun updateAfterCompletion(completedWorkout: Workout) {
-        // Update training profile
-        profileComputerUseCase.updateAfterWorkout(completedWorkout.id)
-        stravaSyncManager.queueWorkout(completedWorkout.id)
+        followUp("Training profile") { profileComputerUseCase.updateAfterWorkout(completedWorkout.id) }
+        followUp("Strava queue") { stravaSyncManager.queueWorkout(completedWorkout.id) }
+        followUp("Training block") { updateBlock(completedWorkout) }
+    }
 
-        // Block state persistence on completion
+    private suspend fun followUp(step: String, action: suspend () -> Unit) {
+        try {
+            action()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FortisLupus", "$step update failed after completing the workout", e)
+        }
+    }
+
+    private suspend fun updateBlock(completedWorkout: Workout) {
         gymId?.let { gId ->
             val existing = blockStateRepository.getState(gId)
-            val absenceReason = com.workoutapp.domain.usecase.BlockPeriodization.DeloadReason.EXTENDED_ABSENCE
+            val absenceReason = BlockPeriodization.DeloadReason.EXTENDED_ABSENCE
             when {
                 // First-ever workout: initialize block 1 starting today
                 existing == null -> {
@@ -697,16 +790,38 @@ data class WorkoutUiState(
     val prescriptions: Map<String, WorkoutPrescription> = emptyMap(),
     val error: String? = null,
     val isCompleted: Boolean = false,
-    val fatigueWarning: String? = null
+    val fatigueWarning: String? = null,
+    val activeExerciseId: String? = null,
+    val rest: RestTimer? = null,
+    val edited: Boolean = false,
+    val restored: Boolean = false,
+    val fixingIndex: Int? = null,
+    /** A stored workout exists but could not be opened. Discard is the only way past it. */
+    val loadFailed: Boolean = false,
+    /** Shown once, then cleared with messageShown(). */
+    val message: String? = null
 ) {
-    // True once the user has touched any set (checked off, typed reps, or typed weight).
-    // Gates the back-nav cancel confirmation — don't interrupt a back-out when nothing
-    // has been logged yet, since there's no progress to save or discard.
-    val hasLoggedSets: Boolean
-        get() = exercises.any { we ->
-            we.sets.any { s -> s.completed || s.reps > 0 || s.weight > 0f }
+    // Prefilled rows are not progress. Only finished sets or the user's own edits are worth a prompt.
+    // A workout from storage always counts: earlier edits cannot be told apart from defaults.
+    val hasLoggedSets: Boolean get() = edited || restored || exercises.any { we -> we.sets.any { it.completed } }
+
+    val activeExercise: WorkoutExercise?
+        get() = exercises.firstOrNull { it.id == activeExerciseId }
+            ?: exercises.firstOrNull { we -> we.sets.any { !it.completed } }
+            ?: exercises.lastOrNull()
+
+    /** The set being fixed, otherwise the first unfinished one, otherwise -1. */
+    val currentSetIndex: Int
+        get() {
+            val sets = activeExercise?.sets ?: return -1
+            return fixingIndex?.takeIf { sets.getOrNull(it)?.completed == true } ?: SetFlow.currentIndex(sets)
         }
+
+    fun typeOf(exerciseId: String, index: Int): SetType =
+        prescriptions[exerciseId]?.sets?.getOrNull(index)?.setType ?: SetType.WORKING
 }
+
+private const val SAVE_FAILED_MESSAGE = "Couldn't save your workout. Try again."
 
 // Number of most-recent completed workouts to scan when building the
 // per-exercise history window. Over-fetch beyond the 2-session minimum so

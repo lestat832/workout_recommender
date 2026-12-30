@@ -205,7 +205,8 @@ fun WorkoutScreen(
                                 viewModel.updateSet(uiState.exercises[index].id, setIndex, reps, weight)
                             },
                             onToggleSetCompletion = { setIndex ->
-                                viewModel.toggleSetCompletion(uiState.exercises[index].id, setIndex)
+                                val row = uiState.exercises[index]
+                                if (!row.sets[setIndex].completed) viewModel.finishSet(row.id, setIndex)
                             },
                             onShuffle = { viewModel.shuffleExercise(uiState.exercises[index].id) },
                             onRemoveExercise = {

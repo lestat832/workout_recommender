@@ -14,9 +14,11 @@ package com.workoutapp.data.database
  *
  * Builder rules the generator follows:
  *   - EMOM (20 min, always 4-station): lower + pull + push + (core ∪ conditioning).
- *     Deterministic order — this is the "structured strength" format. No cardio.
- *   - AMRAP (20 min, always 3-station): cardio + strength (lower ∪ pull ∪ push)
- *     + (core ∪ conditioning). This is the "loose metcon" — cardio-first by design.
+ *     Deterministic order — this is the "structured strength" format. No cardio in
+ *     this app's Home Gym builder.
+ *   - AMRAP (15 min, always 4-station): cardio + lower + upper (pull ∪ push)
+ *     + (core ∪ conditioning). This is the "loose metcon" — cardio-first by design
+ *     in this app's Home Gym builder.
  *
  * TRX is conceptual — it just fills slots in whichever bucket the movement fits.
  */

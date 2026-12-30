@@ -50,6 +50,11 @@ abstract class WorkoutDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: WorkoutDatabase? = null
+
+        private const val LMU_EQUIPMENT =
+            "Barbell,Dumbbell,Cable,Machine,Bodyweight,Bench,Smith Machine,Kettlebell,Resistance Band,None,Other"
+        private const val HOME_GYM_EQUIPMENT =
+            "Dumbbell,Bodyweight,Suspension Trainer,Medicine Ball,Ab Wheel,Indoor Rower,Indoor Bike,Jump Rope,Pull-Up Bar,Kettlebell,Sliders,Punching Bag,Plyo Box"
         
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -134,12 +139,13 @@ abstract class WorkoutDatabase : RoomDatabase() {
                 // Create index for gym lookups in workouts
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_workouts_gymId ON workouts(gymId)")
 
-                // Create default "Home Gym" with all equipment for existing users
-                val allEquipment = "Barbell,Dumbbell,Cable,Machine,Bodyweight,Bench,Smith Machine,Kettlebell,Resistance Band,None,Other"
+                // Create the original default gym for pre-multi-gym users.
+                // This row is later renamed to 'Gym' once the dedicated
+                // Home Gym row is introduced.
                 val currentTime = System.currentTimeMillis()
                 db.execSQL("""
                     INSERT INTO gyms (name, equipmentList, isDefault, createdAt)
-                    VALUES ('Home Gym', '$allEquipment', 1, $currentTime)
+                    VALUES ('Home Gym', '$LMU_EQUIPMENT', 1, $currentTime)
                 """)
             }
         }
@@ -155,14 +161,13 @@ abstract class WorkoutDatabase : RoomDatabase() {
 
         private val MIGRATION_12_13 = object : Migration(12, 13) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // Add Kettlebell, Sliders, and Punching Bag to Home Gym equipment.
-                // KB and Sliders were in the catalog but missing from the DB string;
-                // Punching Bag is a new piece of equipment.
-                val homeEquipment = "Dumbbell,Bodyweight,Suspension Trainer,Medicine Ball,Ab Wheel,Indoor Rower,Indoor Bike,Jump Rope,Kettlebell,Sliders,Punching Bag"
+                // Expand Home Gym equipment to the current modeled inventory,
+                // including later additions like Pull-Up Bar and Plyo Box so
+                // upgraded installs match fresh-install defaults.
                 db.execSQL(
                     """
                     UPDATE gyms
-                    SET equipmentList = '$homeEquipment'
+                    SET equipmentList = '$HOME_GYM_EQUIPMENT'
                     WHERE name = 'Home Gym'
                     """
                 )
@@ -180,11 +185,10 @@ abstract class WorkoutDatabase : RoomDatabase() {
                 // expand its equipment list to the real home inventory. Targets
                 // only the exact Phase 1 shape so users who customized their
                 // Home Gym are left alone.
-                val homeEquipment = "Dumbbell,Bodyweight,Suspension Trainer,Medicine Ball,Ab Wheel,Indoor Rower,Indoor Bike,Jump Rope"
                 db.execSQL(
                     """
                     UPDATE gyms
-                    SET equipmentList = '$homeEquipment',
+                    SET equipmentList = '$HOME_GYM_EQUIPMENT',
                         workoutStyle = 'CONDITIONING'
                     WHERE name = 'Home Gym'
                       AND workoutStyle = 'STRENGTH'
@@ -327,18 +331,16 @@ abstract class WorkoutDatabase : RoomDatabase() {
                             // Exercise initialization is handled by InitializeExercisesUseCase
                             // in the app startup to avoid blocking database creation.
                             val now = System.currentTimeMillis()
-                            val lmuEquipment = "Barbell,Dumbbell,Cable,Machine,Bodyweight,Bench,Smith Machine,Kettlebell,Resistance Band,None,Other"
-                            val homeEquipment = "Dumbbell,Bodyweight,Suspension Trainer,Medicine Ball,Ab Wheel,Indoor Rower,Indoor Bike,Jump Rope,Kettlebell,Sliders,Punching Bag"
                             db.execSQL(
                                 """
                                 INSERT INTO gyms (name, equipmentList, isDefault, createdAt, workoutStyle)
-                                VALUES ('Gym', '$lmuEquipment', 1, $now, 'STRENGTH')
+                                VALUES ('Gym', '$LMU_EQUIPMENT', 1, $now, 'STRENGTH')
                                 """
                             )
                             db.execSQL(
                                 """
                                 INSERT INTO gyms (name, equipmentList, isDefault, createdAt, workoutStyle)
-                                VALUES ('Home Gym', '$homeEquipment', 0, $now, 'CONDITIONING')
+                                VALUES ('Home Gym', '$HOME_GYM_EQUIPMENT', 0, $now, 'CONDITIONING')
                                 """
                             )
                         }

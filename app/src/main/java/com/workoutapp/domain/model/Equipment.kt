@@ -21,6 +21,8 @@ object EquipmentType {
     const val INDOOR_ROWER = "Indoor Rower"
     const val INDOOR_BIKE = "Indoor Bike"
     const val JUMP_ROPE = "Jump Rope"
+    const val PULL_UP_BAR = "Pull-Up Bar"
+    const val PLYO_BOX = "Plyo Box"
     const val SLIDERS = "Sliders"
     const val PUNCHING_BAG = "Punching Bag"
     const val NONE = "None"
@@ -124,6 +126,20 @@ object EquipmentType {
         "Skipping Rope"
     )
 
+    val PULL_UP_BAR_VARIANTS = setOf(
+        "Pull-Up Bar",
+        "Pullup Bar",
+        "Chin-Up Bar",
+        "Doorway Pull-Up Bar"
+    )
+
+    val PLYO_BOX_VARIANTS = setOf(
+        "Plyo Box",
+        "Plyometric Box",
+        "Box",
+        "Step Box"
+    )
+
     val SLIDERS_VARIANTS = setOf(
         "Sliders",
         "Sliding Discs",
@@ -156,6 +172,8 @@ object EquipmentType {
         INDOOR_ROWER,
         INDOOR_BIKE,
         JUMP_ROPE,
+        PULL_UP_BAR,
+        PLYO_BOX,
         SLIDERS,
         PUNCHING_BAG,
         NONE,
@@ -194,6 +212,8 @@ object EquipmentType {
             INDOOR_ROWER -> exerciseEquipment in INDOOR_ROWER_VARIANTS
             INDOOR_BIKE -> exerciseEquipment in INDOOR_BIKE_VARIANTS
             JUMP_ROPE -> exerciseEquipment in JUMP_ROPE_VARIANTS
+            PULL_UP_BAR -> exerciseEquipment in PULL_UP_BAR_VARIANTS
+            PLYO_BOX -> exerciseEquipment in PLYO_BOX_VARIANTS
             SLIDERS -> exerciseEquipment in SLIDERS_VARIANTS
             PUNCHING_BAG -> exerciseEquipment in PUNCHING_BAG_VARIANTS
             SMITH_MACHINE -> exerciseEquipment == "Smith Machine"

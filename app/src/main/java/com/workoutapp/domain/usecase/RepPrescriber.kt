@@ -141,11 +141,11 @@ object RepPrescriber {
      */
     private val specialDisplays: Map<String, Map<WorkoutFormat, String>> = mapOf(
         "custom_row_200_400m" to mapOf(
-            WorkoutFormat.EMOM to "300m row",
+            WorkoutFormat.EMOM to "250m row",
             WorkoutFormat.AMRAP to "200m row"
         ),
         "custom_jump_rope_40_60s" to mapOf(
-            WorkoutFormat.EMOM to "× 80-100",
+            WorkoutFormat.EMOM to "× 60-80",
             WorkoutFormat.AMRAP to "× 60-80"
         ),
         "custom_burpees" to mapOf(

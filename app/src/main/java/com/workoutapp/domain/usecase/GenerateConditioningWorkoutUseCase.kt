@@ -15,13 +15,15 @@ import javax.inject.Inject
  * the station list according to the sequencing rule
  * **legs → pull → push → core**.
  *
- *  - EMOM (20 min, always 4-station): lower + upper-pull + upper-push +
- *    (core ∪ conditioning). Deterministic order — this is the "structured
- *    strength" format. No cardio by design; if the user wants cardio-driven
- *    work they skip to AMRAP.
- *  - AMRAP (20 min, always 3-station): cardio + strength
- *    (lower ∪ upper-pull ∪ upper-push) + (core ∪ conditioning). The "loose
- *    metcon" format — cardio-first by design for metabolic conditioning.
+ *  - EMOM (20 min, always 4-station): usually lower + upper-pull +
+ *    upper-push + (core ∪ conditioning). Occasionally swaps to
+ *    cardio + lower + upper + (core ∪ conditioning), with cardio
+ *    limited to row/jump rope so the format stays structured and
+ *    repeatable. This remains the "structured strength" format.
+ *  - AMRAP (15 min, always 4-station): cardio + lower + upper
+ *    (upper-pull ∪ upper-push) + (core ∪ conditioning). The "loose metcon"
+ *    format — cardio-first by design for metabolic conditioning, but with
+ *    enough room for a real lift combo instead of only one strength slot.
  *
  * Monthly de-duplication fingerprints the sorted movement ids and compares
  * against any conditioning workout completed at this gym this calendar month.
@@ -32,17 +34,30 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
     private val exerciseRepository: ExerciseRepository,
     private val workoutRepository: WorkoutRepository
 ) {
+    private enum class TemplateFamily {
+        ENGINE_STRENGTH,
+        GYMNASTICS_LITE,
+        DB_KB_GRIND,
+        TRX_SLIDER_CONTROL,
+        DIRTY_METCON
+    }
+
     companion object {
         // EMOM runs 4 stations × 5 rounds = full 20 min. Each 60s station
         // has built-in rest, so the long duration is sustainable.
         const val EMOM_DURATION_MINUTES = 20
         // AMRAP is continuous effort with no built-in rest. 15 min hits the
-        // sweet spot for a 3-station metcon — long enough to feel the
+        // sweet spot for a 4-station metcon — long enough to feel the
         // grind, short enough to keep pace honest instead of turning into
         // a pace-yourself slog.
         const val AMRAP_DURATION_MINUTES = 15
         private const val MAX_RETRIES = 5
         private const val MAX_TRX_PER_SESSION = 2
+        private const val EMOM_CARDIO_VARIANT_CHANCE = 0.35
+        private val EMOM_CARDIO_IDS = setOf(
+            "custom_row_200_400m",
+            "custom_jump_rope_40_60s"
+        )
     }
 
     /**
@@ -92,17 +107,16 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
 
         val existingFingerprints = workoutRepository
             .getConditioningWorkoutsInMonth(gymId)
+            .take(2)
             .map { fingerprint(it.exercises.map { e -> e.exercise.id }) }
             .toSet()
 
-        // N=1 cooldown: exclude movements from the single most recent completed
-        // conditioning workout at this gym, merged with any caller-supplied
-        // exclusions (e.g., Shuffle All passes the current preview's movements
-        // so regeneration actually produces fresh picks). Replaces the prior
-        // 0-14 day freshness gradient (user preference — binary recency, not
-        // graded).
-        val cooldownIds =
-            workoutRepository.getExerciseIdsFromLastConditioningWorkoutAtGym(gymId) + excludedIds
+        // Only honor caller-supplied exclusions (e.g. Shuffle All excluding
+        // the current preview). We intentionally do not block movements from
+        // the previous conditioning workout anymore; monthly dedup + shuffle
+        // memory already preserve variety, and the hard N=1 lockout made the
+        // Home Gym pool feel too restrictive.
+        val cooldownIds = excludedIds
 
         var candidateIds = pickMovementIds(format, cooldownIds)
         var attempts = 0
@@ -133,19 +147,33 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
 
     private fun expectedStationCount(format: WorkoutFormat): Int = when (format) {
         WorkoutFormat.EMOM -> 4
-        WorkoutFormat.AMRAP -> 3
+        WorkoutFormat.AMRAP -> 4
         else -> error("Unsupported conditioning format: $format")
     }
 
     /**
      * Picks movement ids according to the format-specific builder rules.
      *
-     * EMOM enforces **legs → pull → push → core** strictly. The order here is
-     * load-bearing: ConditioningWorkoutScreen renders the returned list
-     * top-to-bottom as the visible station sequence during the session.
+     * EMOM keeps an ordered station sequence so ConditioningWorkoutScreen can
+     * render the returned list top-to-bottom as the visible loop during the
+     * session. The default shape is **legs → pull → push → core**.
      *
-     * AMRAP stays as cardio + strength + closer — a deliberate break from the
-     * strict sequencing rule so the two formats feel different in the hand.
+     * Template families layer on top of those bucket rules so sessions feel
+     * more intentional than flat random picks. Current families borrow from
+     * common limited-equipment programming patterns:
+     *   - engine + strength
+     *   - gymnastics-lite
+     *   - DB/KB grind
+     *   - TRX/slider control
+     *   - dirty metcon
+     *
+     * Some EMOMs use a narrow cardio variant: cardio + lower + upper +
+     * closer. Cardio is limited to row/jump rope and kept occasional so
+     * EMOM stays meaningfully different from the cardio-first AMRAP shape.
+     *
+     * AMRAP stays looser than EMOM, but uses cardio + lower + upper +
+     * closer so the workout can carry a richer combo than a single strength
+     * slot.
      *
      * EMOM also enforces a "one Heavy DB per session" cap: picking a heavy
      * movement in an earlier strength slot excludes heavies from subsequent
@@ -160,11 +188,24 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
         val push = byBucket[Bucket.UPPER_PUSH].orEmpty()
         val core = byBucket[Bucket.CORE].orEmpty()
         val conditioning = byBucket[Bucket.CONDITIONING_BODYWEIGHT].orEmpty()
+        val template = chooseTemplate(format)
 
-        // Apply N=1 cooldown with safe fallback. Every bucket pool passes
-        // through this before selection.
+        val cardioPool = templateCardioPool(template, cardio)
+        val lowerPool = templateLowerPool(template, lower)
+        val pullPoolBase = templatePullPool(template, pull)
+        val pushPoolBase = templatePushPool(template, push)
+        val corePool = templateCorePool(template, core)
+        val conditioningPool = templateConditioningPool(template, conditioning)
+
+        // Apply caller-supplied exclusions with safe fallback. Every bucket
+        // pool passes through this before selection.
         fun cooled(list: List<HomeGymMovementCatalog.Movement>) =
             list.filterNot { it.id in cooldownIds }.ifEmpty { list }
+
+        // TRX rerolls draw from the full buckets, because a template pool can
+        // be all TRX and leave nothing to swap in.
+        // Rerolls never add a heavy lift, so the one-heavy-dumbbell limit still holds.
+        fun reroll(list: List<HomeGymMovementCatalog.Movement>) = cooled(list).filterNot { it.isHeavy() }
 
         val usedFamilies = mutableSetOf<String>()
 
@@ -188,27 +229,65 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
 
         return when (format) {
             WorkoutFormat.EMOM -> {
-                val legsPick = pickFrom(lower)
-                val pullPool = if (legsPick.isHeavy()) pull.filterNot { it.isHeavy() } else pull
-                val pullPick = pickFrom(pullPool.ifEmpty { pull })
-                val heavyUsed = legsPick.isHeavy() || pullPick.isHeavy()
-                val pushPool = if (heavyUsed) push.filterNot { it.isHeavy() } else push
-                val pushPick = pickFrom(pushPool.ifEmpty { push })
-                val closerPick = pickFrom(core + conditioning)
-                val picks = mutableListOf(legsPick, pullPick, pushPick, closerPick)
-                // Pass cooldown-filtered bucket pools to the post-processing
-                // helpers so TRX rerolls cannot reintroduce an excluded movement.
-                val trxBuckets = listOf(cooled(lower), cooled(pull), cooled(push), cooled(core + conditioning))
+                val emomCardioPool = cardioPool.filter { it.id in EMOM_CARDIO_IDS }
+                val useCardioVariant =
+                    template == TemplateFamily.ENGINE_STRENGTH &&
+                        emomCardioPool.isNotEmpty() &&
+                        Math.random() < EMOM_CARDIO_VARIANT_CHANCE
+                val picks = if (useCardioVariant) {
+                    val cardioPick = pickFrom(emomCardioPool)
+                    val legsPick = pickFrom(lowerPool)
+                    val upperPool = if (legsPick.isHeavy()) {
+                        (pullPoolBase + pushPoolBase).filterNot { it.isHeavy() }
+                    } else {
+                        pullPoolBase + pushPoolBase
+                    }
+                    val upperPick = pickFrom(upperPool.ifEmpty { pullPoolBase + pushPoolBase })
+                    val closerPick = pickFrom(corePool + conditioningPool)
+                    mutableListOf(cardioPick, legsPick, upperPick, closerPick)
+                } else {
+                    val legsPick = pickFrom(lowerPool)
+                    val pullPool = if (legsPick.isHeavy()) pullPoolBase.filterNot { it.isHeavy() } else pullPoolBase
+                    val pullPick = pickFrom(pullPool.ifEmpty { pullPoolBase })
+                    val heavyUsed = legsPick.isHeavy() || pullPick.isHeavy()
+                    val pushPool = if (heavyUsed) pushPoolBase.filterNot { it.isHeavy() } else pushPoolBase
+                    val pushPick = pickFrom(pushPool.ifEmpty { pushPoolBase })
+                    val closerPick = pickFrom(corePool + conditioningPool)
+                    mutableListOf(legsPick, pullPick, pushPick, closerPick)
+                }
+                // Pass cooldown-filtered buckets to the post-processing helpers
+                // so TRX rerolls cannot reintroduce an excluded movement.
+                val trxBuckets = if (useCardioVariant) {
+                    listOf(
+                        reroll(emomCardioPool),
+                        reroll(lower),
+                        reroll(pull + push),
+                        reroll(core + conditioning)
+                    )
+                } else {
+                    listOf(
+                        reroll(lower),
+                        reroll(pull),
+                        reroll(push),
+                        reroll(core + conditioning)
+                    )
+                }
                 capTrx(picks, trxBuckets)
                 enforceTrxAdjacency(picks, trxBuckets)
                 picks.map { it.id }
             }
             WorkoutFormat.AMRAP -> {
-                val cardioPick = pickFrom(cardio)
-                val strengthPick = pickFrom(lower + pull + push)
-                val closerPick = pickFrom(core + conditioning)
-                val picks = mutableListOf(cardioPick, strengthPick, closerPick)
-                val trxBuckets = listOf(cooled(cardio), cooled(lower + pull + push), cooled(core + conditioning))
+                val cardioPick = pickFrom(cardioPool)
+                val lowerPick = pickFrom(lowerPool)
+                val upperPick = pickFrom(pullPoolBase + pushPoolBase)
+                val closerPick = pickFrom(corePool + conditioningPool)
+                val picks = mutableListOf(cardioPick, lowerPick, upperPick, closerPick)
+                val trxBuckets = listOf(
+                    reroll(cardio),
+                    reroll(lower),
+                    reroll(pull + push),
+                    reroll(core + conditioning)
+                )
                 capTrx(picks, trxBuckets)
                 enforceTrxAdjacency(picks, trxBuckets)
                 picks.map { it.id }
@@ -245,6 +324,112 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
 
     private fun HomeGymMovementCatalog.Movement.isTrx(): Boolean =
         equipment == "Suspension Trainer"
+
+    private fun chooseTemplate(format: WorkoutFormat): TemplateFamily {
+        val pool = when (format) {
+            WorkoutFormat.EMOM -> listOf(
+                TemplateFamily.ENGINE_STRENGTH,
+                TemplateFamily.GYMNASTICS_LITE,
+                TemplateFamily.DB_KB_GRIND,
+                TemplateFamily.TRX_SLIDER_CONTROL
+            )
+            WorkoutFormat.AMRAP -> listOf(
+                TemplateFamily.ENGINE_STRENGTH,
+                TemplateFamily.GYMNASTICS_LITE,
+                TemplateFamily.DB_KB_GRIND,
+                TemplateFamily.TRX_SLIDER_CONTROL,
+                TemplateFamily.DIRTY_METCON
+            )
+            else -> listOf(TemplateFamily.ENGINE_STRENGTH)
+        }
+        return pool.random()
+    }
+
+    private fun templateCardioPool(
+        template: TemplateFamily,
+        base: List<HomeGymMovementCatalog.Movement>
+    ): List<HomeGymMovementCatalog.Movement> = prefer(base) {
+        when (template) {
+            TemplateFamily.ENGINE_STRENGTH -> it.equipment in setOf("Indoor Rower", "Jump Rope")
+            TemplateFamily.GYMNASTICS_LITE -> it.equipment in setOf("Jump Rope", "Bodyweight")
+            TemplateFamily.DB_KB_GRIND -> it.equipment in setOf("Indoor Rower", "Jump Rope")
+            TemplateFamily.TRX_SLIDER_CONTROL -> it.equipment in setOf("Jump Rope", "Bodyweight")
+            TemplateFamily.DIRTY_METCON -> it.equipment in setOf("Bodyweight", "Punching Bag", "Jump Rope")
+        }
+    }
+
+    private fun templateLowerPool(
+        template: TemplateFamily,
+        base: List<HomeGymMovementCatalog.Movement>
+    ): List<HomeGymMovementCatalog.Movement> = prefer(base) {
+        when (template) {
+            TemplateFamily.ENGINE_STRENGTH -> it.equipment in setOf("Dumbbell", "Kettlebell", "Plyo Box")
+            TemplateFamily.GYMNASTICS_LITE -> it.equipment in setOf("Bodyweight", "Plyo Box")
+            TemplateFamily.DB_KB_GRIND -> it.equipment in setOf("Dumbbell", "Kettlebell")
+            TemplateFamily.TRX_SLIDER_CONTROL -> it.equipment in setOf("Suspension Trainer", "Sliders")
+            TemplateFamily.DIRTY_METCON -> it.equipment in setOf("Bodyweight", "Plyo Box", "Medicine Ball")
+        }
+    }
+
+    private fun templatePullPool(
+        template: TemplateFamily,
+        base: List<HomeGymMovementCatalog.Movement>
+    ): List<HomeGymMovementCatalog.Movement> = prefer(base) {
+        when (template) {
+            TemplateFamily.ENGINE_STRENGTH -> it.equipment in setOf("Dumbbell", "Pull-Up Bar", "Suspension Trainer")
+            TemplateFamily.GYMNASTICS_LITE -> it.equipment in setOf("Pull-Up Bar", "Suspension Trainer")
+            TemplateFamily.DB_KB_GRIND -> it.equipment in setOf("Dumbbell", "Pull-Up Bar")
+            TemplateFamily.TRX_SLIDER_CONTROL -> it.equipment == "Suspension Trainer"
+            TemplateFamily.DIRTY_METCON -> it.equipment in setOf("Pull-Up Bar", "Bodyweight", "Suspension Trainer")
+        }
+    }
+
+    private fun templatePushPool(
+        template: TemplateFamily,
+        base: List<HomeGymMovementCatalog.Movement>
+    ): List<HomeGymMovementCatalog.Movement> = prefer(base) {
+        when (template) {
+            TemplateFamily.ENGINE_STRENGTH -> it.equipment in setOf("Dumbbell", "Bodyweight", "Sliders")
+            TemplateFamily.GYMNASTICS_LITE -> it.equipment in setOf("Bodyweight", "Pull-Up Bar", "Suspension Trainer")
+            TemplateFamily.DB_KB_GRIND -> it.equipment in setOf("Dumbbell", "Bodyweight")
+            TemplateFamily.TRX_SLIDER_CONTROL -> it.equipment in setOf("Suspension Trainer", "Sliders")
+            TemplateFamily.DIRTY_METCON -> it.equipment in setOf("Bodyweight", "Plyo Box", "Sliders")
+        }
+    }
+
+    private fun templateCorePool(
+        template: TemplateFamily,
+        base: List<HomeGymMovementCatalog.Movement>
+    ): List<HomeGymMovementCatalog.Movement> = prefer(base) {
+        when (template) {
+            TemplateFamily.ENGINE_STRENGTH -> it.equipment in setOf("Ab Wheel", "Bodyweight", "Medicine Ball", "Pull-Up Bar")
+            TemplateFamily.GYMNASTICS_LITE -> it.equipment in setOf("Bodyweight", "Pull-Up Bar", "Ab Wheel")
+            TemplateFamily.DB_KB_GRIND -> it.equipment in setOf("Ab Wheel", "Medicine Ball", "Kettlebell", "Bodyweight")
+            TemplateFamily.TRX_SLIDER_CONTROL -> it.equipment in setOf("Suspension Trainer", "Sliders")
+            TemplateFamily.DIRTY_METCON -> it.equipment in setOf("Bodyweight", "Medicine Ball", "Pull-Up Bar")
+        }
+    }
+
+    private fun templateConditioningPool(
+        template: TemplateFamily,
+        base: List<HomeGymMovementCatalog.Movement>
+    ): List<HomeGymMovementCatalog.Movement> = prefer(base) {
+        when (template) {
+            TemplateFamily.ENGINE_STRENGTH -> it.equipment in setOf("Bodyweight", "Kettlebell", "Medicine Ball")
+            TemplateFamily.GYMNASTICS_LITE -> it.equipment in setOf("Bodyweight", "Pull-Up Bar", "Suspension Trainer")
+            TemplateFamily.DB_KB_GRIND -> it.equipment in setOf("Kettlebell", "Medicine Ball", "Bodyweight")
+            TemplateFamily.TRX_SLIDER_CONTROL -> it.equipment in setOf("Suspension Trainer", "Sliders")
+            TemplateFamily.DIRTY_METCON -> it.equipment in setOf("Bodyweight", "Plyo Box", "Medicine Ball", "Suspension Trainer")
+        }
+    }
+
+    private inline fun prefer(
+        base: List<HomeGymMovementCatalog.Movement>,
+        predicate: (HomeGymMovementCatalog.Movement) -> Boolean
+    ): List<HomeGymMovementCatalog.Movement> {
+        val filtered = base.filter(predicate)
+        return if (filtered.isNotEmpty()) filtered else base
+    }
 
     /**
      * Enforces max 2 TRX exercises per session to avoid excessive strap

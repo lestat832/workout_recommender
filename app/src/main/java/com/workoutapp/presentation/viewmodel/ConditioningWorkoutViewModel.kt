@@ -185,29 +185,16 @@ class ConditioningWorkoutViewModel @Inject constructor(
             val currentIds = _uiState.value.exercises.map { it.exercise.id }.toSet()
             val trxCount = _uiState.value.exercises.count { it.exercise.equipment == "Suspension Trainer" }
 
-            // N=1 hard cooldown: exclude movements from the single most recent
-            // completed conditioning workout at this gym. The class itself gates
-            // on modality (we're only here for conditioning), so no per-gym
-            // branching needed — always apply.
-            val cooldownIds: kotlin.collections.Set<String> = gymId?.let {
-                workoutRepository.getExerciseIdsFromLastConditioningWorkoutAtGym(it)
-            } ?: emptySet()
-
             val candidatesBeforeCooldown = pool.filter { m ->
                 m.id !in currentIds &&
                     (trxCount < 2 || m.equipment != "Suspension Trainer")
             }
-            // Safe-fallback: if cooldown empties the pool, accept a repeat
-            // rather than stall the shuffle.
             val candidates = candidatesBeforeCooldown
-                .filter { it.id !in cooldownIds }
-                .ifEmpty { candidatesBeforeCooldown }
 
             if (com.workoutapp.BuildConfig.DEBUG) {
                 android.util.Log.d("FortisLupus",
                     "shuffle-conditioning pool=${pool.size} " +
-                        "afterCurrentAndTrx=${candidatesBeforeCooldown.size} " +
-                        "afterCooldown=${candidates.size}")
+                        "afterCurrentAndTrx=${candidates.size}")
             }
 
             if (candidates.isEmpty()) return@launch
@@ -256,7 +243,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
     /**
      * Regenerate every station in the current workout. Reuses
      * [GenerateConditioningWorkoutUseCase] so every constraint (bucket
-     * ordering, TRX cap, TRX adjacency, N=1 cooldown, monthly dedup) matches
+     * ordering, TRX cap, TRX adjacency, monthly dedup) matches
      * what the initial generator would produce. Preserves the workout id/date
      * so in-progress status, Strava sync queue keys, and history all stay
      * intact. Clears per-slot shuffle memory — stale memory from replaced
@@ -334,7 +321,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
                 "As many rounds as possible in $duration minutes. " +
                     "Cycle through all ${exercises.size} stations continuously. " +
                     "Start with ${exerciseNames.firstOrNull() ?: "cardio"} to elevate heart rate, " +
-                    "then alternate strength and core work. " +
+                    "then move through lower body, upper body, and a closer station. " +
                     "Pace yourself early — the goal is consistent output, not a fast start that fades."
             }
             else -> ""

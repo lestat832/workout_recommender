@@ -433,8 +433,10 @@ class WorkoutViewModel @Inject constructor(
      * so every constraint (push/pull side, equipment, category, cooldown) matches
      * what the initial generator would produce. Keeps the same workout id/type/date
      * so in-progress restore, history, and block-periodization state are unaffected.
+     * Building it takes a moment, and what the user finishes in that time wins over the shuffle.
      */
     fun shuffleAllExercises() {
+        val confirmed = _uiState.value.exercises
         viewModelScope.launch {
             val workout = currentWorkout ?: return@launch
             val generated = generateWorkoutUseCase(gymId = workout.gymId, typeOverride = workout.type)
@@ -450,6 +452,10 @@ class WorkoutViewModel @Inject constructor(
             }
             val prescriptions = planOrNothing(newWorkoutExercises)
             val exercises = prefill(newWorkoutExercises, prescriptions)
+            if (SetFlow.changedSince(confirmed, _uiState.value.exercises)) {
+                _uiState.value = _uiState.value.copy(message = SHUFFLE_CANCELLED_MESSAGE)
+                return@launch
+            }
             currentWorkout = workout.copy(exercises = exercises)
             _uiState.value = _uiState.value.copy(
                 exercises = exercises,
@@ -913,6 +919,7 @@ data class WorkoutUiState(
 }
 
 private const val SAVE_FAILED_MESSAGE = "Couldn't save your workout. Try again."
+private const val SHUFFLE_CANCELLED_MESSAGE = "Shuffle cancelled because the workout changed."
 private const val DISCARD_FAILED_MESSAGE = "Couldn't discard your workout. Try again."
 
 // Number of most-recent completed workouts to scan when building the

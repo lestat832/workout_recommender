@@ -91,6 +91,24 @@ class StrengthSessionTest {
         assertTrue(SetFlow.gainedFinishedSet(listOf(open(8, 100f)), listOf(done(8, 100f))))
     }
 
+    @Test fun `a set undone and finished again counts as newly finished`() {
+        val before = listOf(done(8, 100f), open(8, 100f))
+        assertTrue(SetFlow.gainedFinishedSet(before, listOf(open(8, 100f), done(6, 90f))))
+        assertTrue("saved with other numbers", SetFlow.gainedFinishedSet(before, listOf(done(8, 105f), open(8, 100f))))
+        assertFalse("only undone", SetFlow.gainedFinishedSet(before, listOf(open(8, 100f), open(8, 100f))))
+        assertFalse("an open row removed above it", SetFlow.gainedFinishedSet(listOf(open(12, 45f), done(8, 100f)), listOf(done(8, 100f))))
+    }
+
+    @Test fun `a shuffle is dropped when the workout changed after it was confirmed`() {
+        val before = listOf(ex("a", listOf(done(8, 100f), open(8, 100f))), ex("b", listOf(open(8, 50f))))
+        assertFalse(SetFlow.changedSince(before, before))
+        assertFalse("typing is not a finished set", SetFlow.changedSince(before, listOf(before[0], ex("b", listOf(open(8, 55f))))))
+        assertTrue("finished", SetFlow.changedSince(before, listOf(before[0], ex("b", listOf(done(8, 50f))))))
+        assertTrue("swapped", SetFlow.changedSince(before, listOf(before[0], ex("c", before[1].sets).inSlot("b"))))
+        assertTrue("added", SetFlow.changedSince(before, before + ex("c", listOf(open(0, 0f)))))
+        assertTrue("removed", SetFlow.changedSince(before, before.take(1)))
+    }
+
     @Test fun `a finished set cannot lose its reps or its weight`() {
         fun can(set: WorkoutSet, reps: Int, weight: Float, equipment: String = "Barbell") = SetFlow.canChange(set, equipment, reps, weight)
         assertFalse(can(done(8, 155f), 0, 155f))

@@ -76,9 +76,22 @@ object SetFlow {
         else -> weight > 0f || set.weight == 0f || !isLoadedLift(equipment)
     }
 
-    /** True when a set was finished since [before]. Nobody has agreed to clear that one. */
-    fun gainedFinishedSet(before: List<WorkoutSet>, now: List<WorkoutSet>): Boolean =
-        now.count { it.completed } > before.count { it.completed }
+    /**
+     * True when a set was finished since [before], or a finished one corrected. Nobody has agreed to
+     * clear that one. It compares the sets and not their number, because a finished set can be undone.
+     */
+    fun gainedFinishedSet(before: List<WorkoutSet>, now: List<WorkoutSet>): Boolean {
+        val known = before.filter { it.completed }.toMutableList()
+        return now.any { it.completed && !known.remove(it) }
+    }
+
+    /**
+     * True when a replacement for the whole workout came too late: since [before] a set was finished,
+     * or an exercise swapped, added or removed. The user agreed to replace what they saw, not that.
+     */
+    fun changedSince(before: List<WorkoutExercise>, now: List<WorkoutExercise>): Boolean =
+        before.map { it.id to it.exercise.id } != now.map { it.id to it.exercise.id } ||
+            before.zip(now).any { (old, new) -> gainedFinishedSet(old.sets, new.sets) }
 
     /** Null when no rest is due: the exercise is done, or an earlier set was only being corrected. */
     fun restSeconds(sets: List<WorkoutSet>, index: Int, type: SetType): Int? = when {

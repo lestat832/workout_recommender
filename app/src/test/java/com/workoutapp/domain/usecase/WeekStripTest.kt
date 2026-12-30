@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.util.Calendar
 import java.util.Date
+import java.util.TimeZone
 
 class WeekStripTest {
     private fun at(y: Int, m: Int, d: Int, h: Int = 12): Date =
@@ -25,5 +26,16 @@ class WeekStripTest {
     @Test fun `only days with a workout this week are marked`() {
         val days = WeekStrip.build(at(2026, 12, 29), listOf(at(2026, 12, 28, 6), at(2026, 12, 28, 18), at(2026, 12, 21)))
         assertEquals(listOf(0), days.indices.filter { days[it].trained })
+    }
+
+    @Test fun `week starts at Monday midnight when Sunday has no midnight`() {
+        val original = TimeZone.getDefault()
+        try {
+            // Clocks in Santiago skip from 00:00 to 01:00 on Sunday 2026-09-06.
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Santiago"))
+            assertEquals(at(2026, 8, 31, 0), WeekStrip.monday(at(2026, 9, 6)))
+        } finally {
+            TimeZone.setDefault(original)
+        }
     }
 }

@@ -11,8 +11,9 @@ object WeekStrip {
 
     fun monday(now: Date): Date = Calendar.getInstance().apply {
         time = now
-        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        // Day first, clock second: midnight may not exist today (daylight saving) but does on Monday.
         add(Calendar.DAY_OF_YEAR, -((get(Calendar.DAY_OF_WEEK) + 5) % 7))
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }.time
 
     fun build(now: Date, workoutDates: List<Date>): List<WeekDay> {

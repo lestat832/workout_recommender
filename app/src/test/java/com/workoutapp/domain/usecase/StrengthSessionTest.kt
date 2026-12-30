@@ -14,6 +14,7 @@ class StrengthSessionTest {
     private fun ex(id: String, sets: List<WorkoutSet>, rir: Int? = null) = WorkoutExercise(
         id, "w", Exercise(id, id, listOf(MuscleGroup.CHEST), "Barbell", WorkoutType.PUSH), sets, rir = rir
     )
+    private fun WorkoutExercise.inSlot(slot: String) = copy(id = slot)
     private fun done(reps: Int, weight: Float) = WorkoutSet(reps, weight, true)
     private fun open(reps: Int, weight: Float) = WorkoutSet(reps, weight, false)
 
@@ -41,6 +42,25 @@ class StrengthSessionTest {
         assertEquals(typed, SetPrefiller.prefill(typed, plan))
         val repsOnly = listOf(open(17, 0f))
         assertEquals(repsOnly, SetPrefiller.prefill(repsOnly, plan))
+    }
+
+    // A swap keeps the slot's id, so only the exercise in it tells a current plan from an old one.
+    @Test fun `a swap fills its slot while the slot still holds the picked exercise`() {
+        val slots = listOf(ex("a", listOf(open(0, 0f))).inSlot("s1"), ex("b", listOf(done(8, 50f))).inSlot("s2"))
+        val filled = SetPrefiller.fillSwapped(slots, "s1", "a", plan)!!
+        assertEquals(listOf(open(12, 95f), open(8, 155f), open(8, 155f)), filled[0].sets)
+        assertEquals(slots[1], filled[1])
+    }
+
+    @Test fun `a swap that finishes after a newer one is ignored`() {
+        val slots = listOf(ex("newer", listOf(open(0, 0f))).inSlot("s1"))
+        assertNull(SetPrefiller.fillSwapped(slots, "s1", "older", plan))
+    }
+
+    @Test fun `a swap that finishes after its slot is gone is ignored`() {
+        val slots = listOf(ex("a", listOf(open(0, 0f))).inSlot("s2"))
+        assertNull(SetPrefiller.fillSwapped(slots, "s1", "a", plan))
+        assertNull(SetPrefiller.fillSwapped(emptyList(), "s1", "a", plan))
     }
 
     @Test fun `a first working weight carries to later empty sets`() {

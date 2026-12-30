@@ -19,6 +19,17 @@ object SetPrefiller {
         return if (untouched && p.sets.isNotEmpty()) fromPrescription(p, equipment) else sets
     }
 
+    /**
+     * Fills a swapped slot from the plan for the exercise picked for it. A slot keeps its id across
+     * swaps, so this is null when the plan came too late: the slot was swapped again or is gone.
+     */
+    fun fillSwapped(
+        exercises: List<WorkoutExercise>, slotId: String, pickedId: String, p: WorkoutPrescription
+    ): List<WorkoutExercise>? {
+        if (exercises.none { it.id == slotId && it.exercise.id == pickedId }) return null
+        return exercises.map { if (it.id == slotId) it.copy(sets = prefill(it.sets, p, it.exercise.equipment)) else it }
+    }
+
     // Profile weights are averages like 153.7, so snap them to a loadable 5 lb step.
     // Kettlebells come in odd sizes such as 53 and 44, so those only lose their fraction.
     private fun snap(weight: Float, equipment: String): Float = when {

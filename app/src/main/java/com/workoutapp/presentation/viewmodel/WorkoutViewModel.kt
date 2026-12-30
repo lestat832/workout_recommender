@@ -405,7 +405,9 @@ class WorkoutViewModel @Inject constructor(
                         "poolAfterMemory=${poolAfterMemory.size}")
             }
 
-            if (pool.isNotEmpty()) {
+            // The slot may have been removed or replaced while the candidates were loading.
+            val slotExists = _uiState.value.exercises.any { it.id == exerciseId }
+            if (slotExists && pool.isNotEmpty()) {
                 val picked = pool.random()
                 memory.addLast(picked.id)
                 while (memory.size > SHUFFLE_MEMORY_WINDOW) memory.removeFirst()
@@ -414,7 +416,7 @@ class WorkoutViewModel @Inject constructor(
                 // removed along with a set.
                 val fresh = buildPrescriptions(_uiState.value.exercises)[exerciseId] ?: return@launch
                 val state = _uiState.value
-                val exercises = prefill(state.exercises, mapOf(exerciseId to fresh))
+                val exercises = SetPrefiller.fillSwapped(state.exercises, exerciseId, picked.id, fresh) ?: return@launch
                 _uiState.value = state.copy(
                     exercises = exercises,
                     prescriptions = state.prescriptions + (exerciseId to fresh)

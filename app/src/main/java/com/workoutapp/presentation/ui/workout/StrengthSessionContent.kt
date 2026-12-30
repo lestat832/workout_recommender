@@ -51,7 +51,6 @@ import com.workoutapp.domain.model.Set as WorkoutSet
 import com.workoutapp.domain.usecase.SetFlow
 import com.workoutapp.domain.usecase.formatLoad
 import com.workoutapp.domain.usecase.isLoadedLift
-import com.workoutapp.domain.usecase.parseLoad
 import com.workoutapp.presentation.ui.components.*
 import com.workoutapp.presentation.ui.theme.*
 import com.workoutapp.presentation.viewmodel.WorkoutUiState
@@ -219,7 +218,8 @@ private fun CurrentSet(
 ) {
     val focus = LocalFocusManager.current
     // Logging 0 lb on a loaded lift would teach the app that it is a bodyweight move.
-    val needsWeight = set.weight == 0f && isLoadedLift(exercise.exercise.equipment)
+    val equipment = exercise.exercise.equipment
+    val needsWeight = set.weight == 0f && isLoadedLift(equipment)
     Column(
         Modifier.bringIntoViewRequester(targets.card).fillMaxWidth().padding(vertical = 12.dp).background(NightSurface).padding(16.dp, 6.dp, 16.dp, 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -232,8 +232,12 @@ private fun CurrentSet(
         }
         Column(Modifier.bringIntoViewRequester(targets.numbersAndButton), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.bringIntoViewRequester(targets.numbers), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Stepper("Weight", "lb", set.weight, 5f, true, Modifier.weight(1f)) { actions.update(exercise.id, index, set.reps, it) }
-                Stepper("Reps", "reps", set.reps.toFloat(), 1f, false, Modifier.weight(1f)) { actions.update(exercise.id, index, it.toInt(), set.weight) }
+                Stepper("Weight", "lb", set.weight, 5f, true, Modifier.weight(1f), { SetFlow.canChange(set, equipment, set.reps, it) }) {
+                    actions.update(exercise.id, index, set.reps, it)
+                }
+                Stepper("Reps", "reps", set.reps.toFloat(), 1f, false, Modifier.weight(1f), { SetFlow.canChange(set, equipment, it.toInt(), set.weight) }) {
+                    actions.update(exercise.id, index, it.toInt(), set.weight)
+                }
             }
             WolfButton(
                 if (set.completed) "Save set" else "Finish set",
@@ -246,22 +250,25 @@ private fun CurrentSet(
 }
 
 @Composable
-private fun Stepper(name: String, unit: String, value: Float, step: Float, decimals: Boolean, modifier: Modifier, onChange: (Float) -> Unit) {
+private fun Stepper(
+    name: String, unit: String, value: Float, step: Float, decimals: Boolean, modifier: Modifier,
+    accepts: (Float) -> Boolean, onChange: (Float) -> Unit
+) {
     val focus = LocalFocusManager.current
-    var focused by remember { mutableStateOf(false) }
-    var text by remember { mutableStateOf(formatLoad(value)) }
-    LaunchedEffect(value, focused) { if (!focused) text = formatLoad(value) }
+    // Null unless the number is being typed.
+    var entry by remember { mutableStateOf<NumberEntry?>(null) }
+    val spoken = if (value == 1f) "1 ${unit.removeSuffix("s")}" else "${formatLoad(value)} $unit"
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BigNumberField(
-            // Clearing on focus makes typing replace the number. Leaving it empty keeps the old value, which stays visible in grey.
-            name, unit, text, formatLoad(value), decimals,
-            onFocus = { if (it && !focused) text = ""; focused = it },
+            // While the field is empty the saved number stays visible in grey.
+            name, unit, entry?.text ?: formatLoad(value), formatLoad(value), decimals,
+            onFocus = { focused -> entry = if (focused) entry ?: NumberEntry.open(value) else null },
             onType = { typed ->
-                // Anything that is not a number is refused as it is typed, so the screen always shows what is saved.
-                val allowed = typed.length <= 6 && typed.all { it in '0'..'9' || decimals && (it == '.' || it == ',') }
-                val number = parseLoad(typed)
-                if (typed.isEmpty()) text = typed
-                else if (allowed && number != null) { text = typed; onChange(number) }
+                entry?.let { before ->
+                    val after = before.type(typed, decimals, accepts)
+                    entry = after
+                    if (after.saved != before.saved) onChange(after.saved)
+                }
             }
         )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

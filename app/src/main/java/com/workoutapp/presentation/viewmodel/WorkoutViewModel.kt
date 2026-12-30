@@ -288,9 +288,9 @@ class WorkoutViewModel @Inject constructor(
 
     /** Runs on every key press, so it does not save. The next set action or ON_PAUSE does. */
     fun updateSet(exerciseId: String, setIndex: Int, reps: Int, weight: Float) {
-        // A finished set keeps its reps while the field is empty mid-edit.
-        val target = _uiState.value.exercises.firstOrNull { it.id == exerciseId }?.sets?.getOrNull(setIndex)
-        if (target?.completed == true && reps < 1) return
+        val edited = _uiState.value.exercises.firstOrNull { it.id == exerciseId } ?: return
+        val target = edited.sets.getOrNull(setIndex) ?: return
+        if (!SetFlow.canChange(target, edited.exercise.equipment, reps, weight)) return
         val exercises = _uiState.value.exercises.map { exercise ->
             if (exercise.id == exerciseId) {
                 exercise.copy(

@@ -4,6 +4,8 @@
         <include domain="database" path="."/>
         <include domain="sharedpref" path="."/>
         <include domain="file" path="datastore/"/>
+        <!-- The testing date offset must not follow a restore. -->
+        <exclude domain="sharedpref" path="debug_prefs.xml"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="root" path="."/>

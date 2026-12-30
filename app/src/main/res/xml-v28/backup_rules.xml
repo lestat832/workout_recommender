@@ -3,4 +3,6 @@
     <include domain="database" path="." requireFlags="clientSideEncryption"/>
     <include domain="sharedpref" path="." requireFlags="clientSideEncryption"/>
     <include domain="file" path="datastore/" requireFlags="clientSideEncryption"/>
+    <!-- The testing date offset must not follow a restore. -->
+    <exclude domain="sharedpref" path="debug_prefs.xml"/>
 </full-backup-content>

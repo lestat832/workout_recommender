@@ -110,8 +110,17 @@ class WorkoutViewModel @Inject constructor(
                 if (existingWorkout != null && existingWorkout.exercises.isNotEmpty()) {
                     currentWorkout = existingWorkout
                     workoutStartTime = existingWorkout.date.time
-                    blockState = currentBlockState(existingWorkout.exercises)
-                    val prescriptions = buildPrescriptions(existingWorkout.exercises)
+                    // The stored sets matter more than the plan around them, so they are shown without it.
+                    val prescriptions = try {
+                        blockState = currentBlockState(existingWorkout.exercises)
+                        buildPrescriptions(existingWorkout.exercises)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e("FortisLupus", "Could not plan the restored workout", e)
+                        blockState = null
+                        emptyMap()
+                    }
                     val restored = prefill(existingWorkout.exercises, prescriptions)
                     // Use "now" not existingWorkout.date: warning reflects current-moment
                     // recovery state, matching when the user is actually training.
@@ -244,17 +253,15 @@ class WorkoutViewModel @Inject constructor(
     private val emptyRow get() = listOf(WorkoutSet(reps = 0, weight = 0f))
 
     fun addSet(exerciseId: String) {
-        val exercises = _uiState.value.exercises.map { exercise ->
+        val state = _uiState.value
+        val exercises = state.exercises.map { exercise ->
             if (exercise.id == exerciseId) {
-                // Repeat the last finished set, or the last planned one when none is finished.
-                val template = exercise.sets.lastOrNull { it.completed } ?: exercise.sets.lastOrNull()
-                val newSet = template?.copy(completed = false) ?: WorkoutSet(reps = 0, weight = 0f)
-                exercise.copy(sets = exercise.sets + newSet)
+                exercise.copy(sets = exercise.sets + SetFlow.nextSet(exercise.sets) { state.typeOf(exerciseId, it) })
             } else {
                 exercise
             }
         }
-        _uiState.value = _uiState.value.copy(exercises = exercises)
+        _uiState.value = state.copy(exercises = exercises)
         autosaveProgress()
     }
 
@@ -306,7 +313,8 @@ class WorkoutViewModel @Inject constructor(
     fun finishSet(exerciseId: String, index: Int) {
         val state = _uiState.value
         val exercise = state.exercises.firstOrNull { it.id == exerciseId } ?: return
-        if (exercise.sets.getOrNull(index)?.completed != false) return
+        val set = exercise.sets.getOrNull(index) ?: return
+        if (set.completed || set.reps < 1) return
         val type = state.typeOf(exerciseId, index)
         val sets = SetFlow.finish(exercise.sets, index, type)
         _uiState.value = state.copy(
@@ -594,7 +602,12 @@ class WorkoutViewModel @Inject constructor(
             saveMutex.withLock {
                 if (closed) return@withLock
                 if (exercisesShown || discard) {
-                    (currentWorkout?.id ?: storedWorkoutId)?.let { deleteWorkoutUseCase(it) }
+                    val id = currentWorkout?.id ?: storedWorkoutId
+                    if (id != null && !deleteStored(id)) {
+                        // Not closed: the workout stays open and leaving can be tried again.
+                        _uiState.value = _uiState.value.copy(message = DISCARD_FAILED_MESSAGE)
+                        return@withLock
+                    }
                 } else {
                     deleteNewWorkout()
                 }
@@ -604,6 +617,27 @@ class WorkoutViewModel @Inject constructor(
         }
     }
     
+    /** False when the workout is still stored. Deleting also updates the training profile, which can fail on its own. */
+    private suspend fun deleteStored(id: String): Boolean = try {
+        deleteWorkoutUseCase(id)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e("FortisLupus", "Could not discard the workout cleanly", e)
+        isGone(id)
+    }
+
+    private suspend fun isGone(id: String): Boolean = try {
+        workoutRepository.getWorkoutById(id) == null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // It is there but can't be read, or the database is failing. Neither means it is gone.
+        Log.e("FortisLupus", "Could not check for the workout", e)
+        false
+    }
+
     fun saveWorkoutProgress() {
         val shownWhenTapped = exercisesShown
         viewModelScope.launch {
@@ -830,6 +864,7 @@ data class WorkoutUiState(
 }
 
 private const val SAVE_FAILED_MESSAGE = "Couldn't save your workout. Try again."
+private const val DISCARD_FAILED_MESSAGE = "Couldn't discard your workout. Try again."
 
 // Number of most-recent completed workouts to scan when building the
 // per-exercise history window. Over-fetch beyond the 2-session minimum so

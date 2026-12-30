@@ -44,6 +44,14 @@ class WorkoutSaveTest {
         assertEquals(52.5f, saved.exercises.single().sets.single().weight)
     }
 
+    @Test fun savingWithoutAnExerciseRemovesItsRow() = runBlocking {
+        val both = workout(WorkoutStatus.IN_PROGRESS).let { it.copy(exercises = it.exercises + it.exercises.single().copy(id = "e2")) }
+        repo.createWorkoutWithExercises(both)
+        assertEquals(setOf("e", "e2"), db.workoutDao().getWorkoutExercises("w").map { it.id }.toSet())
+        repo.saveWorkout(both.copy(exercises = both.exercises.filter { it.id == "e2" }))
+        assertEquals(listOf("e2"), db.workoutDao().getWorkoutExercises("w").map { it.id })
+    }
+
     @Test fun anOldConditioningWorkoutIsFoundByItsOwnDate() = runBlocking {
         val april = Calendar.getInstance().apply { clear(); set(2026, Calendar.APRIL, 27, 5, 0) }.time
         repo.createWorkoutWithExercises(workout(WorkoutStatus.COMPLETED, april, WorkoutFormat.AMRAP))

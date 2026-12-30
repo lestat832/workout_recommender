@@ -115,7 +115,7 @@ fun WorkoutScreen(
             when {
                 uiState.isLoading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
                 uiState.error != null -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
-                    Text(uiState.error.orEmpty(), textAlign = TextAlign.Center)
+                    Text(uiState.message ?: uiState.error.orEmpty(), textAlign = TextAlign.Center)
                 }
                 else -> StrengthSessionContent(uiState, SessionActions(
                     update = viewModel::updateSet, finish = viewModel::finishSet, fix = viewModel::fixSet, doneFixing = viewModel::doneFixing,

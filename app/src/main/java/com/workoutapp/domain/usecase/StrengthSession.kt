@@ -48,6 +48,16 @@ object SetFlow {
         }
     }
 
+    /**
+     * The set that "Add set" adds: the last finished working set again, or the last planned one.
+     * A warm-up or ramp set is repeated only when there is no working set.
+     */
+    fun nextSet(sets: List<WorkoutSet>, typeOf: (Int) -> SetType): WorkoutSet {
+        val working = sets.filterIndexed { i, _ -> typeOf(i) == SetType.WORKING }
+        val template = working.lastOrNull { it.completed } ?: working.lastOrNull() ?: sets.lastOrNull()
+        return template?.copy(completed = false) ?: WorkoutSet(reps = 0, weight = 0f)
+    }
+
     /** Null when no rest is due: the exercise is done, or an earlier set was only being corrected. */
     fun restSeconds(sets: List<WorkoutSet>, index: Int, type: SetType): Int? = when {
         sets.all { it.completed } -> null

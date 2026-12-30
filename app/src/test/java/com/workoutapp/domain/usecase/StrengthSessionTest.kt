@@ -77,6 +77,15 @@ class StrengthSessionTest {
         assertNull(SetPrefiller.fillSwapped(emptyList(), "s1", "a", plan))
     }
 
+    @Test fun `an added set repeats the last finished working set`() {
+        val types = listOf(SetType.WARMUP, SetType.RAMP, SetType.WORKING, SetType.WORKING)
+        fun next(vararg sets: WorkoutSet) = SetFlow.nextSet(sets.toList()) { types.getOrElse(it) { SetType.WORKING } }
+        assertEquals(open(9, 150f), next(done(12, 45f), done(8, 95f), done(9, 150f), open(8, 155f)))
+        assertEquals("only a warm-up is finished", open(8, 155f), next(done(12, 45f), open(8, 95f), open(8, 155f), open(8, 155f)))
+        assertEquals("a warm-up is all there is", open(12, 45f), next(done(12, 45f)))
+        assertEquals(open(0, 0f), next())
+    }
+
     @Test fun `a first working weight carries to later empty sets`() {
         val sets = listOf(open(8, 135f), open(8, 0f), open(8, 0f))
         assertEquals(listOf(done(8, 135f), open(8, 135f), open(8, 135f)), SetFlow.finish(sets, 0, SetType.WORKING))

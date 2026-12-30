@@ -26,7 +26,7 @@ class ExportWorkoutsUseCase @Inject constructor(
                     } else {
                         exercise.sets.forEachIndexed { index, set ->
                             if (set.completed) {
-                                appendLine("${csvEscape(date)},${csvEscape(exercise.exercise.name)},${index + 1},${set.reps},${set.weight.toInt()},${csvEscape(format)},,")
+                                appendLine("${csvEscape(date)},${csvEscape(exercise.exercise.name)},${index + 1},${set.reps},${formatLoad(set.weight)},${csvEscape(format)},,")
                             }
                         }
                     }

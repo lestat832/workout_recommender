@@ -6,6 +6,7 @@ import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.model.WorkoutType
 import com.workoutapp.domain.usecase.RepPrescriber
+import com.workoutapp.domain.usecase.formatLoad
 import kotlin.math.roundToInt
 
 /**
@@ -152,12 +153,12 @@ object StravaDescriptionFormatter {
             // All sets are the same: 3×10 @ 135 lbs
             val (reps, weight) = setGroups.keys.first()
             val setCount = completedSets.size
-            "• ${exercise.name}: ${setCount}×${reps} @ ${weight.roundToInt()} lbs"
+            "• ${exercise.name}: ${setCount}×${reps} @ ${formatLoad(weight)} lbs"
         } else {
             // Sets vary: show each set
             val setsString = completedSets
                 .mapIndexed { index, set ->
-                    "${set.reps} @ ${set.weight.roundToInt()} lbs"
+                    "${set.reps} @ ${formatLoad(set.weight)} lbs"
                 }
                 .joinToString(", ")
             "• ${exercise.name}: $setsString"

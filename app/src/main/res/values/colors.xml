@@ -10,11 +10,11 @@
     <color name="white">#FFFFFFFF</color>
     
     <!-- Fortis Lupus Wolf Theme -->
-    <color name="wolf_charcoal">#FF2B2D42</color>
+    <color name="wolf_charcoal">#FF1C252D</color>
     <color name="wolf_charcoal_light">#FF3D3F54</color>
-    <color name="wolf_charcoal_dark">#FF1A1B2E</color>
+    <color name="wolf_charcoal_dark">#FF10161B</color>
     
-    <color name="wolf_blue">#FF3B82F6</color>
+    <color name="wolf_blue">#FF0080FF</color>
     <color name="wolf_blue_light">#FF60A5FA</color>
     <color name="wolf_blue_dark">#FF2563EB</color>
     
@@ -23,5 +23,5 @@
     
     <color name="blood_moon">#FFEF4444</color>
     <color name="forest_green">#FF10B981</color>
-    <color name="night_black">#FF0F172A</color>
+    <color name="night_black">#FF10161B</color>
 </resources>

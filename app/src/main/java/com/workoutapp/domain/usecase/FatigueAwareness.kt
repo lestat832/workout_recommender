@@ -81,7 +81,8 @@ object FatigueAwareness {
         val listed = overlaps.entries.sortedBy { it.value }.take(2)
         val muscleLabels = listed.joinToString(", ") { it.key.toFriendlyName() }
         val minHours = listed.first().value
-        return "$muscleLabels trained ${minHours}h ago — recovery may be incomplete"
+        val ago = if (minHours < 1) "less than an hour ago" else "${minHours}h ago"
+        return "$muscleLabels trained $ago — recovery may be incomplete"
     }
 
     /**

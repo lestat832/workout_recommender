@@ -11,7 +11,7 @@ import kotlin.math.round
 object SetPrefiller {
     // Top of the range: that is the goal the coach line names, and progression requires it.
     fun fromPrescription(p: WorkoutPrescription, equipment: String = ""): List<WorkoutSet> =
-        p.sets.map { WorkoutSet(reps = it.targetRepsMax, weight = snap(it.recommendedWeight ?: 0f, equipment)) }
+        p.sets.map { WorkoutSet(reps = it.targetRepsMax, weight = roundLoad(it.recommendedWeight ?: 0f, equipment)) }
 
     /** Fills only the single empty row a workout starts with. Anything logged or typed is left alone. */
     fun prefill(sets: List<WorkoutSet>, p: WorkoutPrescription, equipment: String = ""): List<WorkoutSet> {
@@ -28,14 +28,6 @@ object SetPrefiller {
     ): List<WorkoutExercise>? {
         if (exercises.none { it.id == slotId && it.exercise.id == pickedId }) return null
         return exercises.map { if (it.id == slotId) it.copy(sets = prefill(it.sets, p, it.exercise.equipment)) else it }
-    }
-
-    // Profile weights are averages like 153.7, so snap them to a loadable 5 lb step.
-    // Kettlebells come in odd sizes such as 53 and 44, so those only lose their fraction.
-    private fun snap(weight: Float, equipment: String): Float = when {
-        weight % 2.5f == 0f -> weight
-        equipment.contains("Kettlebell", ignoreCase = true) -> round(weight)
-        else -> round(weight / 5f) * 5f
     }
 }
 
@@ -88,6 +80,19 @@ private val LOADED = listOf("Barbell", "Hex Bar", "Dumbbell", "Kettlebell", "Cab
 
 /** Lifts that always have a weight, so 0 lb means it was never entered. */
 fun isLoadedLift(equipment: String): Boolean = LOADED.any { equipment.contains(it, ignoreCase = true) }
+
+/**
+ * The weight a set is prefilled with. Text that names a planned weight uses it too, so both agree.
+ * Profile weights are averages like 153.7, so they go to a loadable 5 lb step, or to a whole pound
+ * under 20 lb, where 5 lb is too coarse. Kettlebells come in odd sizes such as 53 and 44, so those
+ * only lose their fraction. A real weight never becomes 0.
+ */
+fun roundLoad(weight: Float, equipment: String): Float = when {
+    weight % 2.5f == 0f -> weight
+    weight < 20f -> max(1f, round(weight))
+    equipment.contains("Kettlebell", ignoreCase = true) -> round(weight)
+    else -> round(weight / 5f) * 5f
+}
 
 fun formatLoad(value: Float): String = if (value % 1f == 0f) value.toInt().toString() else value.toString()
 

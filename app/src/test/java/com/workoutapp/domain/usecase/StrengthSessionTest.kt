@@ -32,6 +32,20 @@ class StrengthSessionTest {
         assertEquals(55f, SetPrefiller.fromPrescription(p, "Barbell").single().weight)
     }
 
+    @Test fun `light weights keep whole pounds and never become zero`() {
+        fun filled(weight: Float, equipment: String = "Dumbbell") =
+            SetPrefiller.fromPrescription(plan.copy(sets = listOf(rx(SetType.WORKING, 10, weight))), equipment).single().weight
+        assertEquals(12f, filled(12.3f))
+        assertEquals(8f, filled(8f))
+        assertEquals(12.5f, filled(12.5f))
+        assertEquals(2f, filled(2f))
+        assertEquals(1f, filled(0.4f))
+        assertEquals(1f, filled(0.4f, "Kettlebell"))
+        assertEquals(0f, filled(0f))
+        assertEquals(20f, filled(19.8f))
+        assertEquals(20f, filled(22f))
+    }
+
     @Test fun `an untouched empty row gets its full set list`() =
         assertEquals(3, SetPrefiller.prefill(listOf(open(0, 0f)), plan).size)
 

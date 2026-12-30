@@ -551,6 +551,7 @@ class WorkoutViewModel @Inject constructor(
                 StrengthSetPrescriber.prescribeFromProfile(
                     positionInWorkout = index,
                     profile = profile,
+                    equipment = workoutExercise.exercise.equipment,
                     weekInBlock = blockState?.weekInBlock ?: 1,
                     isDeloadWeek = blockState?.isDeloadWeek ?: false
                 )

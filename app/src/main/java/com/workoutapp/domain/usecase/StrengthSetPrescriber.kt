@@ -122,7 +122,7 @@ object StrengthSetPrescriber {
                     targetRepsMin = template.repsMin,
                     targetRepsMax = template.repsMax + 1,
                     recommendedWeight = mostRecentWorkingWeight,
-                    rationale = "hold ${mostRecentWorkingWeight.toInt()} lb — aim for ${template.repsMax + 1} reps to earn +${PROGRESSION_DELTA_LB.toInt()} lb"
+                    rationale = "hold ${loadText(mostRecentWorkingWeight, equipment)} lb — aim for ${template.repsMax + 1} reps to earn +${stepText(mostRecentWorkingWeight, equipment)} lb"
                 )
             } else {
                 StrengthPrescription(
@@ -130,7 +130,7 @@ object StrengthSetPrescriber {
                     targetRepsMin = template.repsMin,
                     targetRepsMax = template.repsMax,
                     recommendedWeight = mostRecentWorkingWeight + PROGRESSION_DELTA_LB,
-                    rationale = "+${PROGRESSION_DELTA_LB.toInt()} lb — cleared ${template.repsMax} reps last 2 sessions"
+                    rationale = "+${stepText(mostRecentWorkingWeight, equipment)} lb — cleared ${template.repsMax} reps last 2 sessions"
                 )
             }
         } else {
@@ -153,6 +153,7 @@ object StrengthSetPrescriber {
     fun prescribeFromProfile(
         positionInWorkout: Int,
         profile: ExerciseProfile,
+        equipment: String = "",
         weekInBlock: Int = 1,
         isDeloadWeek: Boolean = false
     ): WorkoutPrescription {
@@ -193,10 +194,10 @@ object StrengthSetPrescriber {
         // Progression: if plateau, suggest holding. If enough history, check progression.
         if (profile.plateauFlag) {
             targetWeight = workingWeight
-            rationale = "plateau at ${workingWeight.toInt()} lb for ${profile.plateauSessionCount} sessions — consider a deload week or exercise swap"
+            rationale = "plateau at ${loadText(workingWeight, equipment)} lb for ${profile.plateauSessionCount} sessions — consider a deload week or exercise swap"
         } else {
             targetWeight = workingWeight
-            rationale = "repeat ${workingWeight.toInt()} lb — clear $repsMax reps to unlock +${PROGRESSION_DELTA_LB.toInt()} lb"
+            rationale = "repeat ${loadText(workingWeight, equipment)} lb — clear $repsMax reps to unlock +${stepText(workingWeight, equipment)} lb"
         }
 
         when (profile.loadingPattern) {
@@ -232,7 +233,7 @@ object StrengthSetPrescriber {
                         targetRepsMin = repsMin,
                         targetRepsMax = repsMax,
                         recommendedWeight = targetWeight,
-                        note = if (i == workingSets.coerceAtLeast(3) - 1) "clear $repsMax to unlock ${(targetWeight + PROGRESSION_DELTA_LB).toInt()} lb" else null
+                        note = if (i == workingSets.coerceAtLeast(3) - 1) "clear $repsMax to unlock ${loadText(targetWeight + PROGRESSION_DELTA_LB, equipment)} lb" else null
                     ))
                 }
             }
@@ -249,14 +250,16 @@ object StrengthSetPrescriber {
 
                 // Working sets with ascending weight
                 val increment = (targetWeight - roundToNearest5(startWeight)) / workingSets.coerceAtLeast(2)
-                repeat(workingSets.coerceAtLeast(3)) { i ->
-                    val setWeight = roundToNearest5(startWeight + increment * (i + 1))
+                val last = workingSets.coerceAtLeast(3) - 1
+                repeat(last + 1) { i ->
+                    // The last set is the weight the coach line names, not a rounded step towards it.
+                    val setWeight = if (i == last) targetWeight else roundToNearest5(startWeight + increment * (i + 1))
                     sets.add(SetPrescription(
                         setType = SetType.WORKING,
                         targetRepsMin = repsMin,
                         targetRepsMax = repsMax,
                         recommendedWeight = setWeight.coerceAtMost(targetWeight),
-                        note = if (i == workingSets.coerceAtLeast(3) - 1) "clear $repsMax to unlock ${(targetWeight + PROGRESSION_DELTA_LB).toInt()} lb" else null
+                        note = if (i == last) "clear $repsMax to unlock ${loadText(targetWeight + PROGRESSION_DELTA_LB, equipment)} lb" else null
                     ))
                 }
             }
@@ -269,7 +272,7 @@ object StrengthSetPrescriber {
                         targetRepsMin = repsMin,
                         targetRepsMax = repsMax,
                         recommendedWeight = targetWeight,
-                        note = if (i == workingSets - 1) "clear $repsMax to unlock ${(targetWeight + PROGRESSION_DELTA_LB).toInt()} lb" else null
+                        note = if (i == workingSets - 1) "clear $repsMax to unlock ${loadText(targetWeight + PROGRESSION_DELTA_LB, equipment)} lb" else null
                     ))
                 }
             }
@@ -324,7 +327,7 @@ object StrengthSetPrescriber {
     }
 
     internal fun deloadNote(weight: Float?, equipment: String, sets: Int): String = when {
-        weight != null -> "Deload · ${weight.toInt()} lb, $sets sets — recovery week"
+        weight != null -> "Deload · ${loadText(weight, equipment)} lb, $sets sets — recovery week"
         equipment.equals("Bodyweight", ignoreCase = true) -> "Deload · bodyweight, $sets sets — recovery week"
         isLoadedLift(equipment) -> "Deload · light weight, $sets sets — recovery week"
         else -> "Deload · $sets sets — recovery week"
@@ -390,9 +393,15 @@ object StrengthSetPrescriber {
         }
     }
 
-    private fun roundToNearest5(weight: Float): Float {
-        return (kotlin.math.round(weight / 5f) * 5f)
-    }
+    /** For weights worked out as a share of another. Under 20 lb a 5 lb step could round them to 0. */
+    private fun roundToNearest5(weight: Float): Float =
+        if (weight < 20f) roundLoad(weight, "") else kotlin.math.round(weight / 5f) * 5f
+
+    private fun loadText(weight: Float, equipment: String): String = formatLoad(roundLoad(weight, equipment))
+
+    /** The next progression as the sets will show it, which rounding can make more or less than 5. */
+    private fun stepText(weight: Float, equipment: String): String =
+        formatLoad(roundLoad(weight + PROGRESSION_DELTA_LB, equipment) - roundLoad(weight, equipment))
 
     private data class Template(val sets: Int, val repsMin: Int, val repsMax: Int)
 

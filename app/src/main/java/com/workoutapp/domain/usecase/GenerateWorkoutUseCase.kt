@@ -59,10 +59,54 @@ class GenerateWorkoutUseCase @Inject constructor(
         val exercisesByMuscle = availableExercises
             .groupBy { it.muscleGroups.firstOrNull() ?: MuscleGroup.CHEST }
 
-        val targetMuscleGroups = if (workoutType == WorkoutType.PUSH) {
-            listOf(MuscleGroup.CHEST, MuscleGroup.SHOULDER, MuscleGroup.TRICEP)
-        } else {
-            listOf(MuscleGroup.LEGS, MuscleGroup.BACK, MuscleGroup.BICEP)
+        data class SlotSpec(
+            val label: String,
+            val candidates: List<Exercise>
+        )
+
+        val isRegularStrengthGym =
+            gym != null &&
+                gym.workoutStyle == com.workoutapp.domain.model.GymWorkoutStyle.STRENGTH &&
+                !gym.name.equals("Home Gym", ignoreCase = true)
+
+        val slotSpecs = when {
+            workoutType == WorkoutType.PUSH && isRegularStrengthGym -> listOf(
+                SlotSpec(
+                    "PUSH_ANCHOR",
+                    (exercisesByMuscle[MuscleGroup.CHEST].orEmpty() +
+                        exercisesByMuscle[MuscleGroup.SHOULDER].orEmpty())
+                        .distinctBy { it.id }
+                ),
+                SlotSpec(
+                    "SHOULDER_TRICEP",
+                    (exercisesByMuscle[MuscleGroup.SHOULDER].orEmpty() +
+                        exercisesByMuscle[MuscleGroup.TRICEP].orEmpty())
+                        .distinctBy { it.id }
+                ),
+                SlotSpec("PUSH_FINISHER", availableExercises)
+            )
+
+            workoutType == WorkoutType.PUSH -> listOf(
+                SlotSpec("CHEST", exercisesByMuscle[MuscleGroup.CHEST].orEmpty()),
+                SlotSpec("SHOULDER", exercisesByMuscle[MuscleGroup.SHOULDER].orEmpty()),
+                SlotSpec("TRICEP", exercisesByMuscle[MuscleGroup.TRICEP].orEmpty())
+            )
+
+            isRegularStrengthGym -> listOf(
+                // The pull anchor is always a leg movement.
+                SlotSpec("LEGS", exercisesByMuscle[MuscleGroup.LEGS].orEmpty()),
+                SlotSpec("BACK", exercisesByMuscle[MuscleGroup.BACK].orEmpty()),
+                SlotSpec(
+                    "PULL_FINISHER",
+                    availableExercises
+                )
+            )
+
+            else -> listOf(
+                SlotSpec("LEGS", exercisesByMuscle[MuscleGroup.LEGS].orEmpty()),
+                SlotSpec("BACK", exercisesByMuscle[MuscleGroup.BACK].orEmpty()),
+                SlotSpec("BICEP", exercisesByMuscle[MuscleGroup.BICEP].orEmpty())
+            )
         }
 
         // Load exercise profiles for plateau detection
@@ -83,22 +127,25 @@ class GenerateWorkoutUseCase @Inject constructor(
         )
 
         var newExerciseUsed = false
+        val selectedIds = mutableSetOf<String>()
 
-        val selected = targetMuscleGroups.mapNotNull { muscleGroup ->
-            val candidates = exercisesByMuscle[muscleGroup] ?: return@mapNotNull null
-            val filtered = when (muscleGroup) {
-                MuscleGroup.LEGS -> candidates
-                    .filter { it.id in LmuLegCatalog.allowedIds }
-                    .ifEmpty { candidates }
-                else -> candidates
-            }
+        val selected = slotSpecs.mapIndexedNotNull { position, slot ->
+            val candidates = slot.candidates
+            if (candidates.isEmpty()) return@mapIndexedNotNull null
+
+            val filtered = eligibleForSlot(slot.label, candidates).filterNot { it.id in selectedIds }
 
             // Bench press priority: force into chest slot if overdue
-            if (muscleGroup == MuscleGroup.CHEST && workoutType == WorkoutType.PUSH && benchPressOverdue && benchPress != null) {
+            if ((slot.label == "CHEST" || slot.label == "PUSH_ANCHOR") &&
+                workoutType == WorkoutType.PUSH &&
+                benchPressOverdue &&
+                benchPress != null
+            ) {
                 val bench = filtered.find { it.id == benchPress.id }
                 if (bench != null) {
-                    Log.d(TAG, "Force-selected bench press for CHEST (${benchPressDaysSince ?: "never"}d since last)")
-                    return@mapNotNull bench
+                    Log.d(TAG, "Force-selected bench press for ${slot.label} (${benchPressDaysSince ?: "never"}d since last)")
+                    selectedIds += bench.id
+                    return@mapIndexedNotNull bench
                 }
             }
 
@@ -110,7 +157,6 @@ class GenerateWorkoutUseCase @Inject constructor(
             val pool = nonPlateau.ifEmpty { filtered }
 
             // Cap new exercises: max 1 per workout, only in non-anchor position
-            val position = targetMuscleGroups.indexOf(muscleGroup)
             val poolForSelection = if (position == 0 || newExerciseUsed) {
                 pool.filter { it.id in lastPerformedDates }.ifEmpty { pool }
             } else {
@@ -125,15 +171,16 @@ class GenerateWorkoutUseCase @Inject constructor(
 
             // Fallback: if weighted selection returned null, try full pool
             val result = picked ?: run {
-                Log.w(TAG, "Freshness fallback for $muscleGroup — weighted pool exhausted")
+                Log.w(TAG, "Freshness fallback for ${slot.label} — weighted pool exhausted")
                 pool.randomOrNull()
             }
 
             result?.also {
                 if (it.id !in lastPerformedDates) newExerciseUsed = true
+                selectedIds += it.id
                 val days = ExerciseFreshness.daysSinceLastPerformed(it.id, lastPerformedDates)
                 val profile = exerciseProfiles[it.id]
-                Log.d(TAG, "Selected ${it.name} for $muscleGroup (pool=${poolForSelection.size}, days=${days ?: "new"}, plateau=${profile?.plateauFlag ?: false})")
+                Log.d(TAG, "Selected ${it.name} for ${slot.label} (pool=${poolForSelection.size}, days=${days ?: "new"}, plateau=${profile?.plateauFlag ?: false})")
             }
         }.take(3)
 
@@ -221,5 +268,23 @@ class GenerateWorkoutUseCase @Inject constructor(
         val daysFromMonday = (cal.get(Calendar.DAY_OF_WEEK) - Calendar.MONDAY + 7) % 7
         cal.add(Calendar.DAY_OF_YEAR, -daysFromMonday)
         return cal.time
+    }
+}
+
+/**
+ * Narrows a slot's [candidates] to the curated leg list. The anchor accepts
+ * other legs only when no curated one is available. A finisher counts any
+ * STRENGTH_LEGS exercise as a leg movement, whatever its first muscle. The
+ * BACK slot does not, so deadlifts still appear there.
+ */
+internal fun eligibleForSlot(label: String, candidates: List<Exercise>): List<Exercise> {
+    val curated = candidates.filter { it.id in LmuLegCatalog.allowedIds }
+    if (label == "LEGS") return curated.ifEmpty { candidates }
+
+    val isFinisher = label.endsWith("_FINISHER")
+    return candidates.filter {
+        val isLegMovement = it.muscleGroups.firstOrNull() == MuscleGroup.LEGS ||
+            (isFinisher && it.exerciseCategory == ExerciseCategory.STRENGTH_LEGS)
+        !isLegMovement || it.id in LmuLegCatalog.allowedIds
     }
 }

@@ -301,6 +301,7 @@ class WorkoutViewModel @Inject constructor(
                 // exercise's profile/history, not the stale prescription from the swap-out.
                 val updatedPrescriptions = buildPrescriptions(_uiState.value.exercises)
                 _uiState.value = _uiState.value.copy(prescriptions = updatedPrescriptions)
+                currentWorkout = currentWorkout?.copy(exercises = _uiState.value.exercises)
             }
         }
     }
@@ -326,6 +327,7 @@ class WorkoutViewModel @Inject constructor(
                 )
             }
             val prescriptions = buildPrescriptions(newWorkoutExercises)
+            currentWorkout = workout.copy(exercises = newWorkoutExercises)
             _uiState.value = _uiState.value.copy(
                 exercises = newWorkoutExercises,
                 prescriptions = prescriptions
@@ -371,6 +373,7 @@ class WorkoutViewModel @Inject constructor(
         )
         
         val exercises = _uiState.value.exercises + newWorkoutExercise
+        currentWorkout = currentWorkout?.copy(exercises = exercises)
         _uiState.value = _uiState.value.copy(exercises = exercises)
         autosaveProgress()
     }

@@ -20,6 +20,7 @@ import com.workoutapp.data.database.HomeGymMovementCatalog
 import com.workoutapp.data.sync.StravaSyncManager
 import com.workoutapp.domain.repository.ExerciseRepository
 import com.workoutapp.domain.usecase.RepPrescriber
+import com.workoutapp.domain.usecase.StationSwap
 import android.util.Log
 import com.workoutapp.domain.model.CompletedWorkoutSummary
 import com.workoutapp.domain.usecase.FatigueAwareness
@@ -31,6 +32,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
 import java.util.UUID
 import javax.inject.Inject
@@ -64,6 +67,10 @@ class ConditioningWorkoutViewModel @Inject constructor(
     // Per-slot history of recent shuffle picks (keyed by WorkoutExercise.id) so
     // repeated taps on the same ↻ icon don't cycle the same few options.
     private val shuffleMemory: MutableMap<String, ArrayDeque<String>> = mutableMapOf()
+
+    // One station change at a time, from picking the movement to saving it. A tap
+    // that waits then judges the session limits against the updated stations.
+    private val stationMutex = Mutex()
 
     init {
         generateWorkout()
@@ -170,93 +177,80 @@ class ConditioningWorkoutViewModel @Inject constructor(
 
     fun shuffleExercise(exerciseId: String) {
         viewModelScope.launch {
-            val current = _uiState.value.exercises.find { it.id == exerciseId } ?: return@launch
-            val movement = HomeGymMovementCatalog.byId(current.exercise.id) ?: return@launch
+            stationMutex.withLock {
+                val index = _uiState.value.exercises.indexOfFirst { it.id == exerciseId }
+                if (index < 0) return@launch
+                val current = _uiState.value.exercises[index]
+                val stations = _uiState.value.exercises.map {
+                    HomeGymMovementCatalog.byId(it.exercise.id) ?: return@launch
+                }
+                val movement = stations[index]
 
-            val byBucket = HomeGymMovementCatalog.byBucket()
-            val pool = when {
-                movement.bucket == HomeGymMovementCatalog.Bucket.CORE ||
-                    movement.bucket == HomeGymMovementCatalog.Bucket.CONDITIONING_BODYWEIGHT ->
-                    (byBucket[HomeGymMovementCatalog.Bucket.CORE].orEmpty() +
-                        byBucket[HomeGymMovementCatalog.Bucket.CONDITIONING_BODYWEIGHT].orEmpty())
-                else -> byBucket[movement.bucket].orEmpty()
+                val byBucket = HomeGymMovementCatalog.byBucket()
+                val pool = when {
+                    movement.bucket == HomeGymMovementCatalog.Bucket.CORE ||
+                        movement.bucket == HomeGymMovementCatalog.Bucket.CONDITIONING_BODYWEIGHT ->
+                        (byBucket[HomeGymMovementCatalog.Bucket.CORE].orEmpty() +
+                            byBucket[HomeGymMovementCatalog.Bucket.CONDITIONING_BODYWEIGHT].orEmpty())
+                    else -> byBucket[movement.bucket].orEmpty()
+                }
+
+                val candidates = StationSwap.candidates(stations, index, pool, _uiState.value.format)
+
+                if (com.workoutapp.BuildConfig.DEBUG) {
+                    android.util.Log.d("FortisLupus",
+                        "shuffle-conditioning pool=${pool.size} " +
+                            "afterLimits=${candidates.size}")
+                }
+
+                if (candidates.isEmpty()) return@launch
+
+                // Shuffle memory: bias away from recent picks for this slot so repeated
+                // taps produce variety. Fall back to full candidate pool if memory
+                // would empty it.
+                val memory = shuffleMemory.getOrPut(exerciseId) { ArrayDeque() }
+                val candidatesAfterMemory = candidates.filterNot { it.id in memory }
+                val finalCandidates = if (candidatesAfterMemory.isNotEmpty()) candidatesAfterMemory else candidates
+
+                val newMovement = finalCandidates.random()
+                memory.addLast(newMovement.id)
+                while (memory.size > SHUFFLE_MEMORY_WINDOW) memory.removeFirst()
+                val newExercise = exerciseRepository.getExerciseById(newMovement.id) ?: return@launch
+
+                val updatedSessionIds = _uiState.value.exercises.map {
+                    if (it.id == exerciseId) newExercise.id else it.exercise.id
+                }
+                val prescription = RepPrescriber.prescribe(
+                    exerciseId = newExercise.id,
+                    format = _uiState.value.format,
+                    sessionIds = updatedSessionIds
+                )
+
+                val replacement = current.copy(
+                    exercise = newExercise,
+                    sets = listOf(Set(reps = 0, weight = 0f, completed = true)),
+                    prescription = prescription
+                )
+
+                val updatedExercises = _uiState.value.exercises.map {
+                    if (it.id == exerciseId) replacement else it
+                }
+                _uiState.value = _uiState.value.copy(
+                    exercises = updatedExercises,
+                    coachNote = buildCoachNote(_uiState.value.format, updatedExercises)
+                )
+
+                // Update the existing row in-place (same ID, different exercise)
+                currentWorkout = currentWorkout?.copy(exercises = updatedExercises)
+                workoutRepository.updateWorkoutExercise(replacement)
             }
-
-            val currentIds = _uiState.value.exercises.map { it.exercise.id }.toSet()
-            val trxCount = _uiState.value.exercises.count { it.exercise.equipment == "Suspension Trainer" }
-
-            // N=1 hard cooldown: exclude movements from the single most recent
-            // completed conditioning workout at this gym. The class itself gates
-            // on modality (we're only here for conditioning), so no per-gym
-            // branching needed — always apply.
-            val cooldownIds: kotlin.collections.Set<String> = gymId?.let {
-                workoutRepository.getExerciseIdsFromLastConditioningWorkoutAtGym(it)
-            } ?: emptySet()
-
-            val candidatesBeforeCooldown = pool.filter { m ->
-                m.id !in currentIds &&
-                    (trxCount < 2 || m.equipment != "Suspension Trainer")
-            }
-            // Safe-fallback: if cooldown empties the pool, accept a repeat
-            // rather than stall the shuffle.
-            val candidates = candidatesBeforeCooldown
-                .filter { it.id !in cooldownIds }
-                .ifEmpty { candidatesBeforeCooldown }
-
-            if (com.workoutapp.BuildConfig.DEBUG) {
-                android.util.Log.d("FortisLupus",
-                    "shuffle-conditioning pool=${pool.size} " +
-                        "afterCurrentAndTrx=${candidatesBeforeCooldown.size} " +
-                        "afterCooldown=${candidates.size}")
-            }
-
-            if (candidates.isEmpty()) return@launch
-
-            // Shuffle memory: bias away from recent picks for this slot so repeated
-            // taps produce variety. Fall back to full candidate pool if memory
-            // would empty it.
-            val memory = shuffleMemory.getOrPut(exerciseId) { ArrayDeque() }
-            val candidatesAfterMemory = candidates.filterNot { it.id in memory }
-            val finalCandidates = if (candidatesAfterMemory.isNotEmpty()) candidatesAfterMemory else candidates
-
-            val newMovement = finalCandidates.random()
-            memory.addLast(newMovement.id)
-            while (memory.size > SHUFFLE_MEMORY_WINDOW) memory.removeFirst()
-            val newExercise = exerciseRepository.getExerciseById(newMovement.id) ?: return@launch
-
-            val updatedSessionIds = _uiState.value.exercises.map {
-                if (it.id == exerciseId) newExercise.id else it.exercise.id
-            }
-            val prescription = RepPrescriber.prescribe(
-                exerciseId = newExercise.id,
-                format = _uiState.value.format,
-                sessionIds = updatedSessionIds
-            )
-
-            val replacement = current.copy(
-                exercise = newExercise,
-                sets = listOf(Set(reps = 0, weight = 0f, completed = true)),
-                prescription = prescription
-            )
-
-            val updatedExercises = _uiState.value.exercises.map {
-                if (it.id == exerciseId) replacement else it
-            }
-            _uiState.value = _uiState.value.copy(
-                exercises = updatedExercises,
-                coachNote = buildCoachNote(_uiState.value.format, updatedExercises)
-            )
-
-            // Update the existing row in-place (same ID, different exercise)
-            currentWorkout = currentWorkout?.copy(exercises = updatedExercises)
-            workoutRepository.updateWorkoutExercise(replacement)
         }
     }
 
     /**
      * Regenerate every station in the current workout. Reuses
      * [GenerateConditioningWorkoutUseCase] so every constraint (bucket
-     * ordering, TRX cap, TRX adjacency, N=1 cooldown, monthly dedup) matches
+     * ordering, TRX cap, TRX adjacency, monthly dedup) matches
      * what the initial generator would produce. Preserves the workout id/date
      * so in-progress status, Strava sync queue keys, and history all stay
      * intact. Clears per-slot shuffle memory — stale memory from replaced
@@ -264,47 +258,49 @@ class ConditioningWorkoutViewModel @Inject constructor(
      */
     fun shuffleAllStations() {
         viewModelScope.launch {
-            val workout = currentWorkout ?: return@launch
-            val id = gymId ?: return@launch
-            // Treat the current preview's movements as also cooldowned so the
-            // generator can't hand back an identical station list after the
-            // user confirms "Regenerate every station with fresh picks."
-            // Falls back naturally (via cooled(...).ifEmpty { ... }) when the
-            // combined exclusion would empty a bucket.
-            val currentIds = workout.exercises.map { it.exercise.id }.toSet()
-            val generated = runCatching {
-                generateConditioningWorkoutUseCase(id, workout.format, excludedIds = currentIds)
-            }.getOrNull() ?: return@launch
-            if (generated.exercises.isEmpty()) return@launch
+            stationMutex.withLock {
+                val workout = currentWorkout ?: return@launch
+                val id = gymId ?: return@launch
+                // Treat the current preview's movements as also cooldowned so the
+                // generator can't hand back an identical station list after the
+                // user confirms "Regenerate every station with fresh picks."
+                // Falls back naturally (via cooled(...).ifEmpty { ... }) when the
+                // combined exclusion would empty a bucket.
+                val currentIds = workout.exercises.map { it.exercise.id }.toSet()
+                val generated = runCatching {
+                    generateConditioningWorkoutUseCase(id, workout.format, excludedIds = currentIds)
+                }.getOrNull() ?: return@launch
+                if (generated.exercises.isEmpty()) return@launch
 
-            shuffleMemory.clear()
+                shuffleMemory.clear()
 
-            val sessionIds = generated.exercises.map { it.id }
-            val newWorkoutExercises = generated.exercises.map { exercise ->
-                WorkoutExercise(
-                    id = UUID.randomUUID().toString(),
-                    workoutId = workout.id,
-                    exercise = exercise,
-                    sets = listOf(Set(reps = 0, weight = 0f, completed = true)),
-                    prescription = RepPrescriber.prescribe(
-                        exerciseId = exercise.id,
-                        format = generated.format,
-                        sessionIds = sessionIds
+                val sessionIds = generated.exercises.map { it.id }
+                val newWorkoutExercises = generated.exercises.map { exercise ->
+                    WorkoutExercise(
+                        id = UUID.randomUUID().toString(),
+                        workoutId = workout.id,
+                        exercise = exercise,
+                        sets = listOf(Set(reps = 0, weight = 0f, completed = true)),
+                        prescription = RepPrescriber.prescribe(
+                            exerciseId = exercise.id,
+                            format = generated.format,
+                            sessionIds = sessionIds
+                        )
                     )
+                }
+
+                // Replace the exercises on the existing in-progress row so the
+                // workout keeps the same UUID/date (Strava queue, history scan,
+                // and in-progress restore all key on workout id).
+                workoutRepository.replaceExercisesForWorkout(workout.id, newWorkoutExercises)
+                currentWorkout = workout.copy(exercises = newWorkoutExercises)
+
+                _uiState.value = _uiState.value.copy(
+                    exercises = newWorkoutExercises,
+                    coachNote = buildCoachNote(generated.format, newWorkoutExercises),
+                    rounds = 0
                 )
             }
-
-            // Replace the exercises on the existing in-progress row so the
-            // workout keeps the same UUID/date (Strava queue, history scan,
-            // and in-progress restore all key on workout id).
-            workoutRepository.replaceExercisesForWorkout(workout.id, newWorkoutExercises)
-            currentWorkout = workout.copy(exercises = newWorkoutExercises)
-
-            _uiState.value = _uiState.value.copy(
-                exercises = newWorkoutExercises,
-                coachNote = buildCoachNote(generated.format, newWorkoutExercises),
-                rounds = 0
-            )
         }
     }
 
@@ -326,7 +322,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
                 "Every minute on the minute for $duration minutes. " +
                     "$stations stations, $rounds rounds each. " +
                     "Work for 40-45 seconds, rest the remainder. " +
-                    "Follows legs \u2192 pull \u2192 push \u2192 core sequencing " +
+                    "Each station shifts the focus " +
                     "to spread the load across muscle groups and keep transitions smooth."
             }
             WorkoutFormat.AMRAP -> {
@@ -334,7 +330,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
                 "As many rounds as possible in $duration minutes. " +
                     "Cycle through all ${exercises.size} stations continuously. " +
                     "Start with ${exerciseNames.firstOrNull() ?: "cardio"} to elevate heart rate, " +
-                    "then alternate strength and core work. " +
+                    "then move through lower body, upper body, and a closer station. " +
                     "Pace yourself early — the goal is consistent output, not a fast start that fades."
             }
             else -> ""

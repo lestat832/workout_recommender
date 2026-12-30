@@ -30,6 +30,12 @@ interface WorkoutDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWorkoutExercises(exercises: List<WorkoutExerciseEntity>)
 
+    @Transaction
+    suspend fun insertWorkoutWithExercises(workout: WorkoutEntity, exercises: List<WorkoutExerciseEntity>) {
+        insertWorkout(workout)
+        insertWorkoutExercises(exercises)
+    }
+
     /**
      * Replace the full set of exercises for a workout atomically. Needed because
      * shuffling/removing exercises re-mints WorkoutExercise ids, so plain

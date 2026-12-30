@@ -13,10 +13,13 @@ package com.workoutapp.data.database
  *      jump squats, skaters, TRX burpee/sprinter/thruster)
  *
  * Builder rules the generator follows:
- *   - EMOM (20 min, always 4-station): lower + pull + push + (core ∪ conditioning).
- *     Deterministic order — this is the "structured strength" format. No cardio.
- *   - AMRAP (20 min, always 3-station): cardio + strength (lower ∪ pull ∪ push)
- *     + (core ∪ conditioning). This is the "loose metcon" — cardio-first by design.
+ *   - EMOM (20 min, always 4-station): usually lower + pull + push
+ *     + (core ∪ conditioning). Some sessions use cardio + lower + upper
+ *     (pull ∪ push) + (core ∪ conditioning) instead, with cardio limited to
+ *     rowing and jump rope. This is the "structured strength" format.
+ *   - AMRAP (15 min, always 4-station): cardio + lower + upper (pull ∪ push)
+ *     + (core ∪ conditioning). This is the "loose metcon" — cardio-first by design
+ *     in this app's Home Gym builder.
  *
  * TRX is conceptual — it just fills slots in whichever bucket the movement fits.
  */

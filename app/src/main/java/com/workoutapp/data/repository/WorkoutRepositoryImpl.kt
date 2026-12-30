@@ -171,6 +171,8 @@ class WorkoutRepositoryImpl @Inject constructor(
             workouts.flatMap { workout -> workout.exercises.map { it.toEntity(workout.id) } }
         )
 
+    override suspend fun moveRowsToExercise(rowIds: List<String>, toId: String): Boolean = workoutDao.moveRowsToExercise(rowIds, toId)
+
     override suspend fun mergeExercise(fromId: String, toId: String): Boolean = workoutDao.mergeExercise(fromId, toId)
 
     override fun getAllWorkouts(): Flow<List<Workout>> {

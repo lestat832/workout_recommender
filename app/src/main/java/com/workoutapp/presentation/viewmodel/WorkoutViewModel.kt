@@ -478,12 +478,14 @@ class WorkoutViewModel @Inject constructor(
                 workoutExercise
             }
         }
-        _uiState.value = _uiState.value.copy(exercises = exercises, fixingIndex = null)
+        val rest = _uiState.value.restWithout(oldExerciseId)
+        _uiState.value = _uiState.value.copy(exercises = exercises, fixingIndex = null, rest = rest)
     }
 
     fun removeExercise(exerciseId: String) {
         val exercises = _uiState.value.exercises.filter { it.id != exerciseId }
-        _uiState.value = _uiState.value.copy(exercises = exercises, fixingIndex = null)
+        val rest = _uiState.value.restWithout(exerciseId)
+        _uiState.value = _uiState.value.copy(exercises = exercises, fixingIndex = null, rest = rest)
         autosaveProgress()
     }
     
@@ -739,7 +741,7 @@ class WorkoutViewModel @Inject constructor(
                 closed = true
 
                 updateAfterCompletion(completedWorkout)
-                _uiState.value = _uiState.value.copy(isCompleted = true)
+                _uiState.value = _uiState.value.copy(isCompleted = true, rest = null)
             }
         }
     }
@@ -816,6 +818,9 @@ data class WorkoutUiState(
             val sets = activeExercise?.sets ?: return -1
             return fixingIndex?.takeIf { sets.getOrNull(it)?.completed == true } ?: SetFlow.currentIndex(sets)
         }
+
+    /** The rest belongs to the active exercise, so it ends when that one is removed or swapped. */
+    fun restWithout(exerciseId: String): RestTimer? = rest.takeIf { activeExercise?.id != exerciseId }
 
     fun typeOf(exerciseId: String, index: Int): SetType =
         prescriptions[exerciseId]?.sets?.getOrNull(index)?.setType ?: SetType.WORKING

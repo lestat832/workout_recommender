@@ -2,6 +2,7 @@ package com.workoutapp.presentation.viewmodel
 
 import com.workoutapp.domain.model.*
 import com.workoutapp.domain.model.Set as WorkoutSet
+import com.workoutapp.domain.usecase.RestTimer
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -32,6 +33,13 @@ class WorkoutUiStateTest {
         assertEquals(0, state.copy(fixingIndex = 0).currentSetIndex)
         assertEquals(1, state.copy(fixingIndex = 2).currentSetIndex)
         assertEquals(1, state.copy(fixingIndex = 9).currentSetIndex)
+    }
+
+    @Test fun `a rest ends with its own exercise only`() {
+        val rest = RestTimer.start(90, 0L)
+        val state = WorkoutUiState(exercises = listOf(ex("a", true, false), ex("b", false)), activeExerciseId = "a", rest = rest)
+        assertNull(state.restWithout("a"))
+        assertEquals(rest, state.restWithout("b"))
     }
 
     @Test fun `sets beyond the plan are working sets`() {

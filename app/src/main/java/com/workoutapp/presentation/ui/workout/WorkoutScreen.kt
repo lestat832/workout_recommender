@@ -15,6 +15,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.workoutapp.R
+import com.workoutapp.domain.usecase.SetFlow
 import com.workoutapp.presentation.ui.components.WolfIconButton
 import com.workoutapp.presentation.ui.components.WolfScreen
 import com.workoutapp.presentation.ui.home.workoutTitle
@@ -76,48 +77,61 @@ fun WorkoutScreen(
             else -> viewModel.cancelWorkout()
         }
     }
-    BackHandler(onBack = leave)
+    val rest = uiState.rest
+    val resting = uiState.activeExercise
+    val nextIndex = resting?.let { SetFlow.currentIndex(it.sets) } ?: -1
+    if (rest != null && resting != null && nextIndex >= 0) {
+        RestScreen(
+            rest,
+            nextTitle = "Next: ${resting.exercise.name}, ${setLabelOfTotal(uiState, resting, nextIndex).lowercase()}",
+            nextTarget = setText(resting, resting.sets[nextIndex]),
+            startLabel = "Start ${setLabel(uiState, resting, nextIndex).lowercase()}",
+            onAdjust = viewModel::adjustRest, onDone = viewModel::endRest
+        )
+    } else {
+        BackHandler(onBack = leave)
 
-    WolfScreen(
-        title = viewModel.getCurrentWorkoutType()?.let { workoutTitle(it, null) }.orEmpty(),
-        onBack = leave,
-        actions = {
-            if (uiState.exercises.isNotEmpty()) WolfIconButton(R.drawable.ic_shuffle, "Shuffle all exercises", { showShuffleAllDialog = true })
-            Box {
-                IconButton({ showOverflowMenu = true }) { Icon(Icons.Default.MoreVert, "More options") }
-                DropdownMenu(showOverflowMenu, { showOverflowMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Complete hunt") },
-                        enabled = uiState.exercises.any { ex -> ex.sets.any { it.completed } },
-                        onClick = { showOverflowMenu = false; viewModel.completeWorkout() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Leave workout") },
-                        onClick = { showOverflowMenu = false; if (uiState.exercises.isEmpty()) leave() else showCancelDialog = true }
-                    )
+        WolfScreen(
+            title = viewModel.getCurrentWorkoutType()?.let { workoutTitle(it, null) }.orEmpty(),
+            onBack = leave,
+            actions = {
+                if (uiState.exercises.isNotEmpty()) WolfIconButton(R.drawable.ic_shuffle, "Shuffle all exercises", { showShuffleAllDialog = true })
+                Box {
+                    IconButton({ showOverflowMenu = true }) { Icon(Icons.Default.MoreVert, "More options") }
+                    DropdownMenu(showOverflowMenu, { showOverflowMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Complete hunt") },
+                            enabled = uiState.exercises.any { ex -> ex.sets.any { it.completed } },
+                            onClick = { showOverflowMenu = false; viewModel.completeWorkout() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Leave workout") },
+                            onClick = { showOverflowMenu = false; if (uiState.exercises.isEmpty()) leave() else showCancelDialog = true }
+                        )
+                    }
                 }
             }
-        }
-    ) {
-        when {
-            uiState.isLoading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-            uiState.error != null -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
-                Text(uiState.error.orEmpty(), textAlign = TextAlign.Center)
+        ) {
+            when {
+                uiState.isLoading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                uiState.error != null -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
+                    Text(uiState.error.orEmpty(), textAlign = TextAlign.Center)
+                }
+                else -> StrengthSessionContent(uiState, SessionActions(
+                    update = viewModel::updateSet, finish = viewModel::finishSet, fix = viewModel::fixSet, doneFixing = viewModel::doneFixing,
+                    removeSet = viewModel::removeSet, addSet = viewModel::addSet,
+                    swap = { id ->
+                        val logged = uiState.exercises.firstOrNull { it.id == id }?.sets?.any { it.completed } == true
+                        if (logged) exerciseToSwap = id else viewModel.shuffleExercise(id)
+                    },
+                    removeExercise = { exerciseToRemove = it.id; exerciseNameToRemove = it.exercise.name; showRemoveExerciseDialog = true },
+                    open = viewModel::openExercise, rir = viewModel::setRir,
+                    addExercise = {
+                        onNavigateToAddExercise(viewModel.getCurrentWorkoutType()?.name ?: "PUSH", viewModel.getCurrentExerciseIds())
+                    },
+                    complete = viewModel::completeWorkout
+                ))
             }
-            else -> StrengthSessionContent(uiState, SessionActions(
-                update = viewModel::updateSet, finish = viewModel::finishSet, fix = viewModel::fixSet, doneFixing = viewModel::doneFixing,
-                removeSet = viewModel::removeSet, addSet = viewModel::addSet,
-                swap = { id ->
-                    val logged = uiState.exercises.firstOrNull { it.id == id }?.sets?.any { it.completed } == true
-                    if (logged) exerciseToSwap = id else viewModel.shuffleExercise(id)
-                },
-                removeExercise = { exerciseToRemove = it.id; exerciseNameToRemove = it.exercise.name; showRemoveExerciseDialog = true },
-                open = viewModel::openExercise, rir = viewModel::setRir,
-                addExercise = {
-                    onNavigateToAddExercise(viewModel.getCurrentWorkoutType()?.name ?: "PUSH", viewModel.getCurrentExerciseIds())
-                },
-                complete = viewModel::completeWorkout
-            ))
         }
     }
 

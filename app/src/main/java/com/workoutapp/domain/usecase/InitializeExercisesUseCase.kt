@@ -39,7 +39,8 @@ class InitializeExercisesUseCase @Inject constructor(
     private val gymRepository: GymRepository,
     private val workoutRepository: WorkoutRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
-    private val profileComputerUseCase: ProfileComputerUseCase
+    private val profileComputerUseCase: ProfileComputerUseCase,
+    private val rebuildGuard: ProfileRebuildGuard
 ) {
 
     private val prefs: SharedPreferences by lazy {
@@ -488,16 +489,20 @@ class InitializeExercisesUseCase @Inject constructor(
             // A trailing space in the Hevy name kept this apart from the leg exercise and counted it as chest.
             // Keep this the last seeding step: the Hevy import waits for its flag.
             safeRun(KEY_INNER_OUTER_THIGH_MERGED) {
-                prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, true).commit()
-                workoutRepository.mergeExercise("hevy_inner___outer_thigh_", "v2_83")
+                rebuildGuard.withLock {
+                    prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, true).commit()
+                    workoutRepository.mergeExercise("hevy_inner___outer_thigh_", "v2_83")
+                }
             }
             // Left set if the app closed between changing history and rebuilding the profile.
-            if (prefs.getBoolean(KEY_PROFILE_REBUILD_NEEDED, false)) {
-                try {
-                    profileComputerUseCase.recomputeFullProfile()
-                    prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, false).apply()
-                } catch (e: Exception) {
-                    android.util.Log.e("InitExercises", "Profile rebuild failed, will retry next launch", e)
+            rebuildGuard.withLock {
+                if (prefs.getBoolean(KEY_PROFILE_REBUILD_NEEDED, false)) {
+                    try {
+                        profileComputerUseCase.recomputeFullProfile()
+                        prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, false).apply()
+                    } catch (e: Exception) {
+                        android.util.Log.e("InitExercises", "Profile rebuild failed, will retry next launch", e)
+                    }
                 }
             }
 

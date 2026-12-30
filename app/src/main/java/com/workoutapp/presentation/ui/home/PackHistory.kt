@@ -75,6 +75,14 @@ fun HistoryRow(workout: Workout, totalWeight: Float, onDelete: () -> Unit) {
             Text(unit, Modifier.padding(start = 5.dp), style = MaterialTheme.typography.bodySmall, color = TextMuted)
         }
         if (expanded) Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (conditioning) {
+                val stations = workout.exercises.size
+                val summary = listOfNotNull(
+                    (if (stations == 1) "1 station" else "$stations stations").takeIf { workout.format == WorkoutFormat.EMOM },
+                    String.format(Locale.getDefault(), "%,.0f lb total", totalWeight).takeIf { totalWeight > 0f }
+                ).joinToString(", ")
+                if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall, color = TextMuted)
+            }
             workout.exercises.forEach { ExerciseDetailRow(it) }
         }
         Rule()

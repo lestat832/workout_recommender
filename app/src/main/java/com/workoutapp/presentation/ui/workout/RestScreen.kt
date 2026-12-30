@@ -1,8 +1,10 @@
 package com.workoutapp.presentation.ui.workout
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.SystemClock
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.activity.compose.BackHandler
@@ -107,10 +109,16 @@ private fun MoonDial(remaining: Long, total: Long, size: Dp) {
     }
 }
 
+/** Vibrates as an alarm, which is what a timer is. Without that, turning touch vibration off can silence it. */
 @Suppress("DEPRECATION")
 private fun buzz(context: Context) {
     val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
     val pattern = longArrayOf(0, 250, 150, 250)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
-    else vibrator.vibrate(pattern, -1)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1), VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        return
+    }
+    val alarm = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1), alarm)
+    else vibrator.vibrate(pattern, -1, alarm)
 }

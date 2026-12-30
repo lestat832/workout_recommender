@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -46,16 +47,20 @@ fun WolfButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 @Composable
 fun PanelButton(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    selected: Boolean = false, container: Color = NightRaised, height: Dp = 48.dp
+    selected: Boolean = false, container: Color = NightRaised, height: Dp = 48.dp, icon: ImageVector? = null
 ) {
-    Box(
+    Row(
         modifier
             .heightIn(min = height)
             .background(if (selected) WolfBlue else container)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center
-    ) { Text(text, style = MaterialTheme.typography.labelLarge, color = if (selected) Ink else TextPrimary, maxLines = 1) }
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+    ) {
+        val color = if (selected) Ink else TextPrimary
+        if (icon != null) Icon(icon, null, Modifier.padding(end = 8.dp).size(20.dp), tint = color)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
+    }
 }
 
 @Composable

@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavType
@@ -33,6 +34,7 @@ import com.workoutapp.presentation.ui.workout.AddExerciseScreen
 import com.workoutapp.presentation.ui.workout.CreateExerciseScreen
 import com.workoutapp.presentation.settings.StravaAuthViewModel
 import com.workoutapp.presentation.viewmodel.MainViewModel
+import com.workoutapp.presentation.viewmodel.WorkoutViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -156,13 +158,8 @@ fun WorkoutNavigation(
             )
         ) {
             WorkoutScreen(
-                onWorkoutComplete = {
-                    navController.navigate("home") {
-                        popUpTo("workout/{gymId}?type={type}") { inclusive = true }
-                    }
-                },
-                onNavigateToAddExercise = { workoutType, exerciseIds, onExerciseSelected ->
-                    navController.currentBackStackEntry?.savedStateHandle?.set("onExerciseSelected", onExerciseSelected)
+                onWorkoutComplete = { navController.popBackStack("home", inclusive = false) },
+                onNavigateToAddExercise = { workoutType, exerciseIds ->
                     val exerciseIdsParam = if (exerciseIds.isEmpty()) "none" else exerciseIds.joinToString(",")
                     navController.navigate("addExercise/${workoutType}/${exerciseIdsParam}")
                 }
@@ -202,15 +199,17 @@ fun WorkoutNavigation(
             } else {
                 emptyList()
             }
-            
-            
-            val onExerciseSelected = navController.previousBackStackEntry?.savedStateHandle?.get<(com.workoutapp.domain.model.Exercise) -> Unit>("onExerciseSelected")
-            
+
+            // The workout below this screen. Handing it over as a saved callback crashed the app
+            // as soon as Android saved the screen's state, for example on pressing Home.
+            val workoutEntry = remember(backStackEntry) { navController.previousBackStackEntry }
+            val workoutViewModel: WorkoutViewModel? = workoutEntry?.let { hiltViewModel(it) }
+
             AddExerciseScreen(
                 workoutType = workoutType,
                 currentExerciseIds = currentExerciseIds,
                 onExerciseSelected = { exercise ->
-                    onExerciseSelected?.invoke(exercise)
+                    workoutViewModel?.addExerciseToWorkout(exercise)
                     navController.popBackStack()
                 },
                 onNavigateBack = {

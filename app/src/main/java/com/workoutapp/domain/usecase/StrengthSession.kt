@@ -73,6 +73,11 @@ data class RestTimer(val endsAt: Long, val totalMs: Long) {
     }
 }
 
+private val LOADED = listOf("Barbell", "Hex Bar", "Dumbbell", "Kettlebell", "Cable", "Machine")
+
+/** Lifts that always have a weight, so 0 lb means it was never entered. */
+fun isLoadedLift(equipment: String): Boolean = LOADED.any { equipment.contains(it, ignoreCase = true) }
+
 fun formatLoad(value: Float): String = if (value % 1f == 0f) value.toInt().toString() else value.toString()
 
 fun parseLoad(text: String): Float? = text.replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() && it >= 0f }

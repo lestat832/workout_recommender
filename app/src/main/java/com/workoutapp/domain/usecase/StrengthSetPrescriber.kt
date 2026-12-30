@@ -72,7 +72,7 @@ object StrengthSetPrescriber {
                     "returning — match last session and build history"
                 }
             )
-            return applyBlockProgression(base, positionInWorkout, weekInBlock, isDeloadWeek)
+            return applyBlockProgression(base, positionInWorkout, weekInBlock, isDeloadWeek, equipment)
         }
 
         // Reduce each session to its completed working sets (weight > 0,
@@ -90,7 +90,7 @@ object StrengthSetPrescriber {
                 recommendedWeight = null,
                 rationale = "incomplete history — hit target reps to unlock progression"
             )
-            return applyBlockProgression(base, positionInWorkout, weekInBlock, isDeloadWeek)
+            return applyBlockProgression(base, positionInWorkout, weekInBlock, isDeloadWeek, equipment)
         }
 
         val mostRecentWorkingWeight = lastTwo[0].maxOf { it.weight }
@@ -143,7 +143,7 @@ object StrengthSetPrescriber {
             )
         }
 
-        return applyBlockProgression(basePrescription, positionInWorkout, weekInBlock, isDeloadWeek)
+        return applyBlockProgression(basePrescription, positionInWorkout, weekInBlock, isDeloadWeek, equipment)
     }
 
     /**
@@ -292,7 +292,8 @@ object StrengthSetPrescriber {
         base: StrengthPrescription,
         positionInWorkout: Int,
         weekInBlock: Int,
-        isDeloadWeek: Boolean
+        isDeloadWeek: Boolean,
+        equipment: String
     ): StrengthPrescription {
         if (positionInWorkout >= 2) return base
 
@@ -304,7 +305,7 @@ object StrengthSetPrescriber {
             return base.copy(
                 targetSets = deloadSets,
                 recommendedWeight = deloadWeight,
-                rationale = "Deload · ${deloadWeight?.toInt() ?: "bodyweight"} lb, ${deloadSets} sets — recovery week"
+                rationale = deloadNote(deloadWeight, equipment, deloadSets)
             )
         }
 
@@ -320,6 +321,13 @@ object StrengthSetPrescriber {
             3 -> base
             else -> base
         }
+    }
+
+    internal fun deloadNote(weight: Float?, equipment: String, sets: Int): String = when {
+        weight != null -> "Deload · ${weight.toInt()} lb, $sets sets — recovery week"
+        equipment.equals("Bodyweight", ignoreCase = true) -> "Deload · bodyweight, $sets sets — recovery week"
+        isLoadedLift(equipment) -> "Deload · light weight, $sets sets — recovery week"
+        else -> "Deload · $sets sets — recovery week"
     }
 
     private fun isDumbbellSlowProgressor(equipment: String, progressionRate: Float?): Boolean {

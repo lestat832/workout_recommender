@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.*
 import javax.inject.Inject
 import kotlin.random.Random
@@ -58,6 +60,12 @@ class WorkoutViewModel @Inject constructor(
     private var currentWorkout: Workout? = null
     private var blockState: com.workoutapp.domain.usecase.BlockPeriodization.State? = null
     private var workoutStartTime: Long = System.currentTimeMillis()
+
+    // Serialises every write of this workout. `closed` flips once the workout is completed,
+    // saved or discarded, so a late autosave (the screen's ON_PAUSE fires as it leaves) can
+    // not write the stale IN_PROGRESS copy back over the final state.
+    private val saveMutex = Mutex()
+    private var closed = false
 
     // Per-slot history of recent shuffle picks. Keyed by WorkoutExercise.id (stable across
     // swaps after replaceExercise preserves the slot UUID). Used to bias the candidate pool
@@ -448,20 +456,28 @@ class WorkoutViewModel @Inject constructor(
     
     fun cancelWorkout() {
         viewModelScope.launch {
-            currentWorkout?.let { workout ->
-                deleteWorkoutUseCase(workout.id)
+            saveMutex.withLock {
+                if (closed) return@withLock
+                currentWorkout?.let { workout ->
+                    deleteWorkoutUseCase(workout.id)
+                }
+                closed = true
+                _uiState.value = _uiState.value.copy(isCompleted = true)
             }
-            _uiState.value = _uiState.value.copy(isCompleted = true)
         }
     }
     
     fun saveWorkoutProgress() {
         viewModelScope.launch {
-            currentWorkout?.let { workout ->
+            saveMutex.withLock {
+                if (closed) return@withLock
+                val workout = currentWorkout ?: return@withLock
+                val state = _uiState.value
+                if (state.isLoading || state.exercises.isEmpty()) return@withLock
                 // Sanitize RIR first (strip to null on incomplete exercises),
                 // then transactional replace (clears stale rows from shuffled-out
                 // exercises before inserting the sanitized current set).
-                val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
+                val exercisesToPersist = sanitizeRirForPersist(state.exercises)
                 workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
 
                 val incompleteWorkout = workout.copy(
@@ -469,6 +485,7 @@ class WorkoutViewModel @Inject constructor(
                     exercises = exercisesToPersist
                 )
                 workoutRepository.updateWorkout(incompleteWorkout)
+                closed = true
 
                 _uiState.value = _uiState.value.copy(isCompleted = true)
             }
@@ -486,12 +503,17 @@ class WorkoutViewModel @Inject constructor(
      */
     fun autosaveProgress() {
         viewModelScope.launch {
-            val workout = currentWorkout ?: return@launch
-            // Sanitize first so stale RIR on incomplete exercises never lands
-            // in Room, then transactional replace to clear shuffled-out rows.
-            val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
-            workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
-            workoutRepository.updateWorkout(workout.copy(exercises = exercisesToPersist))
+            saveMutex.withLock {
+                if (closed) return@withLock
+                val workout = currentWorkout ?: return@withLock
+                val state = _uiState.value
+                if (state.isLoading || state.exercises.isEmpty()) return@withLock
+                // Sanitize first so stale RIR on incomplete exercises never lands
+                // in Room, then transactional replace to clear shuffled-out rows.
+                val exercisesToPersist = sanitizeRirForPersist(state.exercises)
+                workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
+                workoutRepository.updateWorkout(workout.copy(exercises = exercisesToPersist))
+            }
         }
     }
 
@@ -537,48 +559,52 @@ class WorkoutViewModel @Inject constructor(
 
     fun completeWorkout() {
         viewModelScope.launch {
-            currentWorkout?.let { workout ->
-                // Sanitize RIR first, then transactional replace for atomicity.
-                val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
-                workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
+            saveMutex.withLock {
+                if (closed) return@withLock
+                currentWorkout?.let { workout ->
+                    // Sanitize RIR first, then transactional replace for atomicity.
+                    val exercisesToPersist = sanitizeRirForPersist(_uiState.value.exercises)
+                    workoutRepository.replaceExercisesForWorkout(workout.id, exercisesToPersist)
 
-                // Compute session duration from start time
-                val durationMin = ((System.currentTimeMillis() - workoutStartTime) / 60000).toInt()
+                    // Compute session duration from start time
+                    val durationMin = ((System.currentTimeMillis() - workoutStartTime) / 60000).toInt()
 
-                // Update workout status
-                val completedWorkout = workout.copy(
-                    status = WorkoutStatus.COMPLETED,
-                    exercises = exercisesToPersist,
-                    durationMinutes = durationMin
-                )
-                workoutRepository.updateWorkout(completedWorkout)
+                    // Update workout status
+                    val completedWorkout = workout.copy(
+                        status = WorkoutStatus.COMPLETED,
+                        exercises = exercisesToPersist,
+                        durationMinutes = durationMin
+                    )
+                    workoutRepository.updateWorkout(completedWorkout)
+                    closed = true
 
-                // Update training profile
-                profileComputerUseCase.updateAfterWorkout(completedWorkout.id)
-                stravaSyncManager.queueWorkout(completedWorkout.id)
+                    // Update training profile
+                    profileComputerUseCase.updateAfterWorkout(completedWorkout.id)
+                    stravaSyncManager.queueWorkout(completedWorkout.id)
 
-                // Block state persistence on completion
-                gymId?.let { gId ->
-                    val existing = blockStateRepository.getState(gId)
-                    val absenceReason = com.workoutapp.domain.usecase.BlockPeriodization.DeloadReason.EXTENDED_ABSENCE
-                    when {
-                        // First-ever workout: initialize block 1 starting today
-                        existing == null -> {
-                            blockStateRepository.setState(gId, completedWorkout.date, 1)
-                        }
-                        // Returning from extended absence: reset with incremented block number
-                        blockState?.deloadReason == absenceReason -> {
-                            val newNumber = existing.second + 1
-                            blockStateRepository.setState(gId, completedWorkout.date, newNumber)
-                        }
-                        // Completed scheduled or plateau week-4 deload: advance to next block
-                        blockState?.weekInBlock == 4 -> {
-                            blockStateRepository.advanceBlock(gId)
+                    // Block state persistence on completion
+                    gymId?.let { gId ->
+                        val existing = blockStateRepository.getState(gId)
+                        val absenceReason = com.workoutapp.domain.usecase.BlockPeriodization.DeloadReason.EXTENDED_ABSENCE
+                        when {
+                            // First-ever workout: initialize block 1 starting today
+                            existing == null -> {
+                                blockStateRepository.setState(gId, completedWorkout.date, 1)
+                            }
+                            // Returning from extended absence: reset with incremented block number
+                            blockState?.deloadReason == absenceReason -> {
+                                val newNumber = existing.second + 1
+                                blockStateRepository.setState(gId, completedWorkout.date, newNumber)
+                            }
+                            // Completed scheduled or plateau week-4 deload: advance to next block
+                            blockState?.weekInBlock == 4 -> {
+                                blockStateRepository.advanceBlock(gId)
+                            }
                         }
                     }
-                }
 
-                _uiState.value = _uiState.value.copy(isCompleted = true)
+                    _uiState.value = _uiState.value.copy(isCompleted = true)
+                }
             }
         }
     }

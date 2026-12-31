@@ -20,6 +20,8 @@ import com.workoutapp.data.sync.StravaSyncManager
 import com.workoutapp.domain.repository.ExerciseRepository
 import com.workoutapp.domain.usecase.RepPrescriber
 import com.workoutapp.domain.usecase.StationSwap
+import com.workoutapp.domain.usecase.WorkoutClock
+import android.os.SystemClock
 import android.util.Log
 import com.workoutapp.domain.model.CompletedWorkoutSummary
 import com.workoutapp.domain.usecase.FatigueAwareness
@@ -70,6 +72,8 @@ class ConditioningWorkoutViewModel @Inject constructor(
     // and nothing is written after that.
     private val saveMutex = Mutex()
     private var closed = false
+
+    private var clock = WorkoutClock()
 
     // Set the moment Begin is tapped. From then on the stations stay as they are.
     private var begun = false
@@ -166,12 +170,17 @@ class ConditioningWorkoutViewModel @Inject constructor(
     private fun runTimer() {
         viewModelScope.launch {
             while (!_uiState.value.isCompleted && !_uiState.value.timeIsUp) {
-                delay(1000)
-                if (!_uiState.value.isPaused) {
-                    _uiState.value = _uiState.value.copy(elapsedSeconds = _uiState.value.elapsedSeconds + 1)
-                }
+                // Paused, the clock stands still and this only looks out for Resume.
+                delay(if (_uiState.value.isPaused) 200 else clock.msToNextSecond(SystemClock.elapsedRealtime()))
+                readClock()
             }
         }
+    }
+
+    /** Before anything that depends on the time: the last tick can be old when the app was away. */
+    private fun readClock() {
+        val planned = (_uiState.value.durationMinutes ?: 20) * 60
+        _uiState.value = _uiState.value.copy(elapsedSeconds = clock.seconds(SystemClock.elapsedRealtime()).coerceAtMost(planned))
     }
 
     /** Only the first tap counts: a second clock would run at double speed. */
@@ -182,6 +191,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
             // A swap that is being stored right now is shown first, so the workout starts with what is stored.
             saveMutex.withLock {
                 if (closed) return@launch
+                clock = clock.resume(SystemClock.elapsedRealtime())
                 _uiState.value = _uiState.value.copy(isPreview = false)
             }
             runTimer()
@@ -333,8 +343,12 @@ class ConditioningWorkoutViewModel @Inject constructor(
 
     /** Nothing to pause once time is up, and pausing then would block logging the last round. */
     fun togglePause() {
+        readClock()
         if (_uiState.value.timeIsUp) return
-        _uiState.value = _uiState.value.copy(isPaused = !_uiState.value.isPaused)
+        val pause = !_uiState.value.isPaused
+        val now = SystemClock.elapsedRealtime()
+        clock = if (pause) clock.pause(now) else clock.resume(now)
+        _uiState.value = _uiState.value.copy(isPaused = pause)
     }
 
     fun incrementRound() {
@@ -438,12 +452,15 @@ class ConditioningWorkoutViewModel @Inject constructor(
 
     /** Saves the workout as it was when Finish was tapped. The clock keeps running, for when saving fails. */
     fun completeWorkout() {
-        val state = _uiState.value
         val workout = currentWorkout ?: return
-        if (state.isPreview || state.isSaving) return
+        if (_uiState.value.isPreview || _uiState.value.isSaving) return
+        readClock()
+        val state = _uiState.value
         // An old message goes first, so the same failure again is shown for its full time.
         _uiState.value = state.copy(isSaving = true, message = null)
-        val completed = workout.copy(status = WorkoutStatus.COMPLETED, completedRounds = state.finishedRounds)
+        val completed = workout.copy(
+            status = WorkoutStatus.COMPLETED, completedRounds = state.finishedRounds, durationMinutes = state.minutesDone
+        )
 
         viewModelScope.launch {
             saveMutex.withLock {
@@ -499,6 +516,9 @@ data class ConditioningUiState(
     val message: String? = null
 ) {
     val timeIsUp: Boolean get() = elapsedSeconds >= (durationMinutes ?: 20) * 60
+
+    /** The minutes that go to history and Strava: the time that really passed, to the nearest minute. */
+    val minutesDone: Int get() = ((elapsedSeconds + 30) / 60).coerceAtLeast(1)
 
     /** The rounds that go to history. An EMOM counts the time that really passed, not the planned duration. */
     val finishedRounds: Int?

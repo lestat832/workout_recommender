@@ -128,7 +128,7 @@ class WorkoutViewModel @Inject constructor(
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         exercises = restored,
-                        prescriptions = prescriptions,
+                        prescriptions = labelsFor(restored, prescriptions),
                         fatigueWarning = fatigueWarning,
                         restored = true
                     )
@@ -925,6 +925,15 @@ data class WorkoutUiState(
 
     fun typeOf(exerciseId: String, index: Int): SetType =
         prescriptions[exerciseId]?.sets?.getOrNull(index)?.setType ?: SetType.WORKING
+}
+
+/**
+ * The plans for a workout from storage. Removing a set also removes its label, but only the sets are
+ * stored. With fewer sets than planned nobody knows which labels are left, so all count as working sets.
+ */
+fun labelsFor(stored: List<WorkoutExercise>, plans: Map<String, WorkoutPrescription>): Map<String, WorkoutPrescription> {
+    val rows = stored.associate { it.id to it.sets.size }
+    return plans.mapValues { (id, plan) -> if ((rows[id] ?: 0) < plan.sets.size) plan.copy(sets = emptyList()) else plan }
 }
 
 private val emptyRow = listOf(WorkoutSet(reps = 0, weight = 0f))

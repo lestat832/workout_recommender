@@ -142,4 +142,15 @@ class WorkoutUiStateTest {
         assertEquals(SetType.WARMUP, state.typeOf("a", 0))
         assertEquals(SetType.WORKING, state.typeOf("a", 1))
     }
+
+    @Test fun `a restored exercise with fewer sets than planned loses the labels but keeps the coach line`() {
+        val restored = listOf(ex("fewer", false), ex("same", false, false), ex("more", false, false, false))
+        val plans = labelsFor(restored, restored.associate { it.id to warmUpFirst })
+        val state = WorkoutUiState(exercises = restored, prescriptions = plans)
+        assertEquals(SetType.WORKING, state.typeOf("fewer", 0))
+        assertEquals("Repeat 95 lb", plans["fewer"]?.rationale)
+        assertEquals(SetType.WARMUP, state.typeOf("same", 0))
+        assertEquals(SetType.WARMUP, state.typeOf("more", 0))
+        assertEquals(SetType.WORKING, state.typeOf("more", 2))
+    }
 }

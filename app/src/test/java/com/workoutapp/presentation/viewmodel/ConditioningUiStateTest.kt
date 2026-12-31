@@ -37,4 +37,12 @@ class ConditioningUiStateTest {
         assertFalse(state.copy(elapsedSeconds = 15 * 60 - 1).timeIsUp)
         assertTrue(state.copy(elapsedSeconds = 15 * 60).timeIsUp)
     }
+
+    @Test fun `history gets the minutes that were done, not the planned ones`() {
+        val state = ConditioningUiState(format = WorkoutFormat.EMOM, exercises = stations, durationMinutes = 20)
+        assertEquals(4, state.copy(elapsedSeconds = 4 * 60 + 10).minutesDone)
+        assertEquals("nearest minute", 20, state.copy(elapsedSeconds = 19 * 60 + 40).minutesDone)
+        assertEquals(20, state.copy(elapsedSeconds = 20 * 60).minutesDone)
+        assertEquals("never zero", 1, state.copy(elapsedSeconds = 5).minutesDone)
+    }
 }

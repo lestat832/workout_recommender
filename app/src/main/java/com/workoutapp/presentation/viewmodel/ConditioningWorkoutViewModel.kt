@@ -165,8 +165,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
 
     private fun runTimer() {
         viewModelScope.launch {
-            val durationSec = (_uiState.value.durationMinutes ?: 20) * 60
-            while (!_uiState.value.isCompleted && _uiState.value.elapsedSeconds < durationSec) {
+            while (!_uiState.value.isCompleted && !_uiState.value.timeIsUp) {
                 delay(1000)
                 if (!_uiState.value.isPaused) {
                     _uiState.value = _uiState.value.copy(elapsedSeconds = _uiState.value.elapsedSeconds + 1)
@@ -332,11 +331,14 @@ class ConditioningWorkoutViewModel @Inject constructor(
         }
     }
 
+    /** Nothing to pause once time is up, and pausing then would block logging the last round. */
     fun togglePause() {
+        if (_uiState.value.timeIsUp) return
         _uiState.value = _uiState.value.copy(isPaused = !_uiState.value.isPaused)
     }
 
     fun incrementRound() {
+        if (_uiState.value.isPaused || _uiState.value.isSaving) return
         _uiState.value = _uiState.value.copy(rounds = _uiState.value.rounds + 1)
     }
 
@@ -397,6 +399,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
 
     /** Discards the workout and leaves. Does nothing once it is completed. */
     fun cancelWorkout() {
+        messageShown()
         viewModelScope.launch {
             saveMutex.withLock {
                 if (closed) return@withLock
@@ -438,7 +441,8 @@ class ConditioningWorkoutViewModel @Inject constructor(
         val state = _uiState.value
         val workout = currentWorkout ?: return
         if (state.isPreview || state.isSaving) return
-        _uiState.value = state.copy(isSaving = true)
+        // An old message goes first, so the same failure again is shown for its full time.
+        _uiState.value = state.copy(isSaving = true, message = null)
         val completed = workout.copy(status = WorkoutStatus.COMPLETED, completedRounds = state.finishedRounds)
 
         viewModelScope.launch {
@@ -494,6 +498,8 @@ data class ConditioningUiState(
     /** Shown once, then cleared with messageShown(). */
     val message: String? = null
 ) {
+    val timeIsUp: Boolean get() = elapsedSeconds >= (durationMinutes ?: 20) * 60
+
     /** The rounds that go to history. An EMOM counts the time that really passed, not the planned duration. */
     val finishedRounds: Int?
         get() = when (format) {

@@ -17,6 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -148,7 +149,7 @@ fun ConditioningWorkoutScreen(
             else -> {
                 KeepScreenOn()
                 Row(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    PauseButton(uiState.isPaused, viewModel::togglePause, Modifier.weight(1f))
+                    PauseButton(uiState.isPaused, !uiState.timeIsUp, viewModel::togglePause, Modifier.weight(1f))
                     QuietButton("Finish", viewModel::completeWorkout, Modifier.height(64.dp).widthIn(min = 110.dp), enabled = !uiState.isSaving)
                 }
             }
@@ -160,9 +161,10 @@ private fun target(state: ConditioningUiState, ex: WorkoutExercise): String =
     RepPrescriber.prescribe(ex.exercise.id, state.format, state.exercises.map { it.exercise.id })
 
 @Composable
-private fun PauseButton(paused: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun PauseButton(paused: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
     Row(
-        modifier.height(64.dp).background(NightRaised).clickable(role = Role.Button, onClick = onClick),
+        modifier.height(64.dp).alpha(if (enabled) 1f else 0.4f).background(NightRaised)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), Alignment.CenterVertically
     ) {
         Icon(painterResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause), null, Modifier.size(24.dp))
@@ -210,10 +212,10 @@ private fun BigText(text: String, max: Dp, modifier: Modifier = Modifier, color:
         }
         // The font leaves a lot of air above and below. At this size that would push the moves off screen,
         // so only the letters themselves take up room.
-        val lettersOnly = Modifier.layout { measurable, constraints ->
-            val text = measurable.measure(constraints)
+        val lettersOnly = Modifier.layout { measurable, limits ->
+            val placed = measurable.measure(limits)
             val letters = (size.toPx() * CAP_HEIGHT).roundToInt()
-            layout(text.width, letters) { text.place(0, letters - text[FirstBaseline]) }
+            layout(placed.width, letters) { placed.place(0, letters - placed[FirstBaseline]) }
         }
         Text(text, modifier.then(lettersOnly), style = display(size), color = color, maxLines = 1, softWrap = false)
     }
@@ -248,7 +250,7 @@ private fun ColumnScope.Preview(state: ConditioningUiState, minutes: Int, onSwap
 private fun ColumnScope.Emom(state: ConditioningUiState, minutes: Int) {
     val at = emomPosition(state.elapsedSeconds, minutes, state.exercises.size)
     val now = state.exercises.getOrNull(at.station) ?: return
-    val over = state.elapsedSeconds >= minutes * 60
+    val over = state.timeIsUp
     val target = RepPrescriber.inWords(target(state, now))
     // On a short phone the panel only takes what it needs, so the next move stays in view.
     val tall = LocalConfiguration.current.screenHeightDp >= 800
@@ -271,8 +273,8 @@ private fun ColumnScope.Emom(state: ConditioningUiState, minutes: Int) {
                 contentDescription = if (over) "Time is up" else "${at.secondsLeft} seconds left"
                 if (over) liveRegion = LiveRegionMode.Polite
             }
-            if (over) BigText("TIME", digits, spoken, Ink)
-            else BigText(":%02d".format(at.secondsLeft), digits, spoken, Ink, widest = ":00")
+            // One call for both: TalkBack announces a change to this text, not a new one appearing.
+            BigText(if (over) "TIME" else ":%02d".format(at.secondsLeft), digits, spoken, Ink, widest = if (over) "TIME" else ":00")
             Column(
                 Modifier.padding(top = 16.dp).clearAndSetSemantics {
                     contentDescription = "Station ${at.station + 1}: $target, ${now.exercise.name}"
@@ -297,7 +299,7 @@ private fun ColumnScope.Emom(state: ConditioningUiState, minutes: Int) {
 @Composable
 private fun ColumnScope.Amrap(state: ConditioningUiState, minutes: Int, onRound: () -> Unit) {
     val total = minutes * 60
-    val over = state.elapsedSeconds >= total
+    val over = state.timeIsUp
     Column(
         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp, 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)

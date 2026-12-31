@@ -6,7 +6,9 @@ import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.model.WorkoutType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConditioningUiStateTest {
@@ -29,4 +31,10 @@ class ConditioningUiStateTest {
 
     @Test fun `an EMOM without stations has no rounds`() =
         assertNull(ConditioningUiState(format = WorkoutFormat.EMOM, elapsedSeconds = 600).finishedRounds)
+
+    @Test fun `time is up exactly at the planned duration`() {
+        val state = ConditioningUiState(format = WorkoutFormat.AMRAP, durationMinutes = 15)
+        assertFalse(state.copy(elapsedSeconds = 15 * 60 - 1).timeIsUp)
+        assertTrue(state.copy(elapsedSeconds = 15 * 60).timeIsUp)
+    }
 }

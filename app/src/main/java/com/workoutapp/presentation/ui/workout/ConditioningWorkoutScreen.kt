@@ -1,63 +1,61 @@
 package com.workoutapp.presentation.ui.workout
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import android.app.Activity
-import android.view.WindowManager
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.workoutapp.R
 import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.usecase.RepPrescriber
+import com.workoutapp.domain.usecase.clockText
 import com.workoutapp.domain.usecase.emomPosition
-import com.workoutapp.presentation.ui.components.FatigueWarningCaption
+import com.workoutapp.presentation.ui.components.*
+import com.workoutapp.presentation.ui.theme.*
+import com.workoutapp.presentation.viewmodel.ConditioningUiState
 import com.workoutapp.presentation.viewmodel.ConditioningWorkoutViewModel
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Height of a capital or digit in Barlow Condensed, as a part of the text size. */
+private const val CAP_HEIGHT = 0.7f
+
 @Composable
 fun ConditioningWorkoutScreen(
     viewModel: ConditioningWorkoutViewModel = hiltViewModel(),
@@ -71,19 +69,26 @@ fun ConditioningWorkoutScreen(
         if (uiState.isCompleted) onWorkoutComplete()
     }
 
+    LaunchedEffect(uiState.message) {
+        if (uiState.message != null) {
+            delay(MESSAGE_MS)
+            viewModel.messageShown()
+        }
+    }
+
     if (showCancelDialog) {
         AlertDialog(
             onDismissRequest = { showCancelDialog = false },
-            title = { Text("Cancel Workout?") },
+            title = { Text("Cancel workout?") },
             text = { Text("This will discard the current workout.") },
             confirmButton = {
                 TextButton(onClick = {
                     showCancelDialog = false
                     viewModel.cancelWorkout()
-                }) { Text("Cancel Workout") }
+                }) { Text("Cancel workout") }
             },
             dismissButton = {
-                TextButton(onClick = { showCancelDialog = false }) { Text("Keep Going") }
+                TextButton(onClick = { showCancelDialog = false }) { Text("Keep going") }
             }
         )
     }
@@ -97,400 +102,243 @@ fun ConditioningWorkoutScreen(
                 TextButton(onClick = {
                     showShuffleAllDialog = false
                     viewModel.shuffleAllStations()
-                }) { Text("Shuffle All") }
+                }) { Text("Shuffle all") }
             },
             dismissButton = {
-                TextButton(onClick = { showShuffleAllDialog = false }) { Text("Keep Current") }
+                TextButton(onClick = { showShuffleAllDialog = false }) { Text("Keep current") }
             }
         )
     }
 
-    Scaffold(
-        topBar = {
-            CenterAlignedTopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = {
-                        if (uiState.isPreview) {
-                            viewModel.cancelWorkout()
-                        } else {
-                            showCancelDialog = true
-                        }
-                    }) {
-                        Icon(
-                            Icons.Default.ArrowBack,
-                            contentDescription = "Back"
-                        )
-                    }
-                },
-                title = {
-                    val durationLabel = "${(uiState.durationMinutes ?: 20)}:00"
-                    val formatLabel = when (uiState.format) {
-                        WorkoutFormat.EMOM -> "EMOM $durationLabel"
-                        WorkoutFormat.AMRAP -> "AMRAP $durationLabel"
-                        WorkoutFormat.STRENGTH -> "STRENGTH"
-                    }
-                    Text(
-                        text = formatLabel,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp
-                        )
-                    )
-                },
-                actions = {
-                    // Shuffle All only appears pre-start. Regenerating all
-                    // stations mid-session would invalidate the clock/rounds
-                    // model and confuse the user.
-                    if (uiState.isPreview) {
-                        IconButton(onClick = { showShuffleAllDialog = true }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Shuffle all stations")
-                        }
-                    }
+    // Loading and error count as preview, so those can always be left without a question.
+    val leave: () -> Unit = { if (uiState.isPreview) viewModel.cancelWorkout() else showCancelDialog = true }
+    BackHandler(onBack = leave)
+    val minutes = uiState.durationMinutes ?: 20
+    val emom = uiState.format == WorkoutFormat.EMOM
+
+    WolfScreen(
+        title = if (uiState.isPreview) "Pack Run" else uiState.format.name,
+        onBack = leave,
+        actions = {
+            when {
+                !uiState.isPreview && emom -> Row(Modifier.padding(end = 12.dp), Arrangement.spacedBy(6.dp)) {
+                    Text(clockText((minutes * 60 - uiState.elapsedSeconds).coerceAtLeast(0)), Modifier.alignByBaseline(), style = display(26.sp))
+                    Text("left", Modifier.alignByBaseline(), color = TextMuted, style = MaterialTheme.typography.bodyMedium)
                 }
-            )
-        }
-    ) { paddingValues ->
-        if (uiState.isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Loading workout...")
+                !uiState.isPreview ->
+                    Text("$minutes min", Modifier.padding(end = 12.dp), color = TextMuted, style = MaterialTheme.typography.labelLarge)
+                !uiState.isLoading && uiState.error == null ->
+                    WolfIconButton(R.drawable.ic_shuffle, "Shuffle all stations", { showShuffleAllDialog = true })
             }
-            return@Scaffold
         }
-
-        uiState.error?.let { err ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodyLarge,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.error
-                )
+    ) {
+        val waiting = uiState.isLoading || uiState.error != null
+        when {
+            waiting -> Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), Alignment.Center) {
+                if (uiState.isLoading) CircularProgressIndicator() else Text(uiState.error.orEmpty(), textAlign = TextAlign.Center)
             }
-            return@Scaffold
+            uiState.isPreview -> Preview(uiState, minutes, viewModel::shuffleExercise)
+            emom -> Emom(uiState, minutes)
+            else -> Amrap(uiState, minutes, viewModel::incrementRound)
         }
-
-        Column(modifier = Modifier.padding(paddingValues)) {
-            if (uiState.isPreview) {
-                PreviewContent(
-                    uiState = uiState,
-                    onStart = { viewModel.beginWorkout() },
-                    onShuffle = { exerciseId -> viewModel.shuffleExercise(exerciseId) }
-                )
-            } else {
-                ActiveWorkoutContent(
-                    uiState = uiState,
-                    onIncrementRound = { viewModel.incrementRound() },
-                    onTogglePause = { viewModel.togglePause() },
-                    onComplete = { viewModel.completeWorkout() }
-                )
+        MessageStrip(uiState.message)
+        when {
+            waiting -> Unit
+            uiState.isPreview -> WolfButton("Begin the hunt", viewModel::beginWorkout, Modifier.fillMaxWidth().padding(20.dp), height = 64.dp)
+            else -> {
+                KeepScreenOn()
+                Row(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    PauseButton(uiState.isPaused, viewModel::togglePause, Modifier.weight(1f))
+                    QuietButton("Finish", viewModel::completeWorkout, Modifier.height(64.dp).widthIn(min = 110.dp), enabled = !uiState.isSaving)
+                }
             }
         }
     }
 }
 
+private fun target(state: ConditioningUiState, ex: WorkoutExercise): String =
+    RepPrescriber.prescribe(ex.exercise.id, state.format, state.exercises.map { it.exercise.id })
+
 @Composable
-private fun PreviewContent(
-    uiState: com.workoutapp.presentation.viewmodel.ConditioningUiState,
-    onStart: () -> Unit,
-    onShuffle: (String) -> Unit = {}
-) {
-    val sessionIds = uiState.exercises.map { it.exercise.id }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
+private fun PauseButton(paused: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    Row(
+        modifier.height(64.dp).background(NightRaised).clickable(role = Role.Button, onClick = onClick),
+        Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), Alignment.CenterVertically
     ) {
-        Text(
-            text = "Exercises",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            item {
-                FatigueWarningCaption(warning = uiState.fatigueWarning)
-            }
-            items(uiState.exercises) { workoutExercise ->
-                val repTarget = RepPrescriber.prescribe(
-                    exerciseId = workoutExercise.exercise.id,
-                    format = uiState.format,
-                    sessionIds = sessionIds
-                )
-                ExerciseStationCard(
-                    workoutExercise = workoutExercise,
-                    repTarget = repTarget,
-                    onShuffle = { onShuffle(workoutExercise.id) }
-                )
-            }
-
-            // Coach's note
-            if (uiState.coachNote.isNotBlank()) {
-                item {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "Coach's Note",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = uiState.coachNote,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Button(
-            onClick = onStart,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Begin the Hunt")
-        }
+        Icon(painterResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause), null, Modifier.size(24.dp))
+        Text(if (paused) "RESUME" else "PAUSE", style = display(26.sp))
     }
 }
 
 @Composable
-private fun ActiveWorkoutContent(
-    uiState: com.workoutapp.presentation.viewmodel.ConditioningUiState,
-    onIncrementRound: () -> Unit,
-    onTogglePause: () -> Unit,
-    onComplete: () -> Unit
+private fun MoveRow(
+    name: String, target: String, height: Dp, nameSize: Int = 19, targetSize: Int = 28,
+    color: Color = TextPrimary, lead: String? = null, detail: String? = null, onSwap: (() -> Unit)? = null
 ) {
-    val sessionIds = uiState.exercises.map { it.exercise.id }
-
-    KeepScreenOn()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-    ) {
-        ClockDisplay(
-            format = uiState.format,
-            elapsedSeconds = uiState.elapsedSeconds,
-            durationMinutes = uiState.durationMinutes ?: 20
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        OutlinedButton(
-            onClick = onTogglePause,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(if (uiState.isPaused) "Resume" else "Pause")
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (uiState.format == WorkoutFormat.AMRAP) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "Rounds completed: ${uiState.rounds}",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = onIncrementRound,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(72.dp),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "LOG ROUND",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        Text(
-            text = "Exercises",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-
-        val listState = rememberLazyListState()
-        val station = if (uiState.format == WorkoutFormat.EMOM) {
-            emomPosition(uiState.elapsedSeconds, uiState.durationMinutes ?: 20, uiState.exercises.size).station
-        } else -1
-        LaunchedEffect(station) { if (station >= 0) listState.animateScrollToItem(station) }
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            item {
-                FatigueWarningCaption(warning = uiState.fatigueWarning)
-            }
-            itemsIndexed(uiState.exercises) { index, workoutExercise ->
-                val repTarget = RepPrescriber.prescribe(
-                    exerciseId = workoutExercise.exercise.id,
-                    format = uiState.format,
-                    sessionIds = sessionIds
-                )
-                ExerciseStationCard(
-                    workoutExercise = workoutExercise,
-                    repTarget = repTarget,
-                    isActive = index == station
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Button(
-            onClick = onComplete,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Complete Workout")
-        }
-    }
-}
-
-@Composable
-private fun ExerciseStationCard(
-    workoutExercise: WorkoutExercise,
-    repTarget: String,
-    isActive: Boolean = false,
-    onShuffle: (() -> Unit)? = null
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceVariant
-        ),
-        border = if (isActive) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = workoutExercise.exercise.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-                if (onShuffle != null) {
-                    IconButton(onClick = onShuffle) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = "Shuffle exercise",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Text(
-                    text = repTarget,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = height).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            lead?.let { Text(it, Modifier.width(58.dp), color = TextMuted, style = MaterialTheme.typography.titleSmall) }
+            Column(Modifier.weight(1f)) {
+                Text(name, color = color, style = MaterialTheme.typography.titleMedium.copy(fontSize = nameSize.sp))
+                detail?.let { Text(it, color = TextMuted, style = MaterialTheme.typography.bodySmall) }
             }
             Text(
-                text = workoutExercise.exercise.equipment,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                target, Modifier.padding(start = 8.dp).semantics { contentDescription = RepPrescriber.inWords(target) },
+                color = color, style = display(targetSize.sp)
             )
+            onSwap?.let { WolfIconButton(R.drawable.ic_shuffle, "Swap $name", it, TextMuted) }
+        }
+        Rule()
+    }
+}
+
+/**
+ * One line that fills the width up to [max]. These digits are huge already, so they follow the space
+ * and not the system text size. Measured up front: FitDisplayText shrinks step by step, which would
+ * flicker on a text that changes every second. [widest] keeps the size the same while the text changes.
+ */
+@Composable
+private fun BigText(text: String, max: Dp, modifier: Modifier = Modifier, color: Color = TextPrimary, widest: String = text) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints {
+        val room = constraints.maxWidth
+        val size = remember(widest, max, room, density) {
+            val full = with(density) { max.toSp() }
+            val width = measurer.measure(widest, display(full), maxLines = 1, softWrap = false).size.width
+            if (width <= room) full else full * (room * 0.98f / width)
+        }
+        // The font leaves a lot of air above and below. At this size that would push the moves off screen,
+        // so only the letters themselves take up room.
+        val lettersOnly = Modifier.layout { measurable, constraints ->
+            val text = measurable.measure(constraints)
+            val letters = (size.toPx() * CAP_HEIGHT).roundToInt()
+            layout(text.width, letters) { text.place(0, letters - text[FirstBaseline]) }
+        }
+        Text(text, modifier.then(lettersOnly), style = display(size), color = color, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+private fun ColumnScope.Preview(state: ConditioningUiState, minutes: Int, onSwap: (String) -> Unit) {
+    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item {
+            FitDisplayText("$minutes min ${state.format.name}", 60.sp, maxLines = 1)
+            Text(
+                if (state.format == WorkoutFormat.EMOM) "A new move every minute, for $minutes minutes" else "As many rounds as you can in $minutes minutes",
+                Modifier.padding(top = 6.dp), color = TextMuted
+            )
+        }
+        if (!state.fatigueWarning.isNullOrBlank()) item { FatigueWarningCaption(state.fatigueWarning) }
+        item {
+            Column {
+                state.exercises.forEach { ex ->
+                    MoveRow(ex.exercise.name, target(state, ex), 72.dp, detail = ex.exercise.equipment) { onSwap(ex.id) }
+                }
+            }
+        }
+        if (state.coachNote.isNotBlank()) item {
+            Text("Coach's note", style = MaterialTheme.typography.titleMedium)
+            Text(state.coachNote, Modifier.padding(top = 4.dp), color = TextMuted, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
 
 @Composable
-private fun ClockDisplay(
-    format: WorkoutFormat,
-    elapsedSeconds: Int,
-    durationMinutes: Int
-) {
-    val totalSeconds = durationMinutes * 60
-    val displaySeconds = when (format) {
-        WorkoutFormat.EMOM -> (totalSeconds - elapsedSeconds).coerceAtLeast(0)
-        else -> elapsedSeconds.coerceAtMost(totalSeconds)
-    }
-    val minutes = displaySeconds / 60
-    val seconds = displaySeconds % 60
-    val formatted = "%02d:%02d".format(minutes, seconds)
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer
-        )
+private fun ColumnScope.Emom(state: ConditioningUiState, minutes: Int) {
+    val at = emomPosition(state.elapsedSeconds, minutes, state.exercises.size)
+    val now = state.exercises.getOrNull(at.station) ?: return
+    val over = state.elapsedSeconds >= minutes * 60
+    val target = RepPrescriber.inWords(target(state, now))
+    // On a short phone the panel only takes what it needs, so the next move stays in view.
+    val tall = LocalConfiguration.current.screenHeightDp >= 800
+    val digits = if (tall) 210.dp else 130.dp
+    Column(
+        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp, 8.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            Modifier.fillMaxWidth().heightIn(min = if (tall) 424.dp else 0.dp).clip(CutCornerShape(bottomEnd = 36.dp)).background(WolfBlue).padding(20.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = formatted,
-                style = MaterialTheme.typography.displayLarge.copy(
-                    fontWeight = FontWeight.Bold
-                ),
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-            Text(
-                text = when (format) {
-                    WorkoutFormat.EMOM -> "time remaining"
-                    WorkoutFormat.AMRAP -> "time elapsed"
-                    WorkoutFormat.STRENGTH -> ""
+            Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), Arrangement.SpaceBetween) {
+                val style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Round ${at.round} of ${at.totalRounds}", color = Ink, style = style)
+                Text("Station ${at.station + 1} of ${state.exercises.size}", color = Ink, style = style)
+            }
+            // TalkBack speaks up when the station changes and when time is up, and not every second.
+            val spoken = Modifier.semantics {
+                contentDescription = if (over) "Time is up" else "${at.secondsLeft} seconds left"
+                if (over) liveRegion = LiveRegionMode.Polite
+            }
+            if (over) BigText("TIME", digits, spoken, Ink)
+            else BigText(":%02d".format(at.secondsLeft), digits, spoken, Ink, widest = ":00")
+            Column(
+                Modifier.padding(top = 16.dp).clearAndSetSemantics {
+                    contentDescription = "Station ${at.station + 1}: $target, ${now.exercise.name}"
+                    liveRegion = LiveRegionMode.Polite
                 },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
-            )
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                FitDisplayText(target, if (tall) 40.sp else 32.sp, maxLines = 1, color = Ink)
+                FitDisplayText(now.exercise.name, if (tall) 56.sp else 40.sp, color = Ink)
+            }
+        }
+        if (!over) Column {
+            (1 until state.exercises.size).forEach { step ->
+                val ex = state.exercises[(at.station + step) % state.exercises.size]
+                if (step == 1) MoveRow(ex.exercise.name, target(state, ex), 64.dp, 21, 32, lead = "Next")
+                else MoveRow(ex.exercise.name, target(state, ex), 50.dp, 17, 25, TextMuted, lead = "Then")
+            }
         }
     }
 }
 
 @Composable
-private fun KeepScreenOn() {
-    val context = LocalContext.current
-    DisposableEffect(Unit) {
-        val window = (context as? Activity)?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+private fun ColumnScope.Amrap(state: ConditioningUiState, minutes: Int, onRound: () -> Unit) {
+    val total = minutes * 60
+    val over = state.elapsedSeconds >= total
+    Column(
+        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp, 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        val spoken = Modifier.padding(top = 16.dp, bottom = 8.dp).semantics {
+            contentDescription = if (over) "Time is up" else "${clockText(state.elapsedSeconds)} gone"
+            if (over) liveRegion = LiveRegionMode.Polite
         }
+        BigText(if (over) "TIME" else clockText(state.elapsedSeconds), 132.dp, spoken, widest = if (over) "TIME" else "00:00")
+        Box(Modifier.fillMaxWidth().height(6.dp).background(NightRaised)) {
+            Box(Modifier.fillMaxWidth((state.elapsedSeconds / total.toFloat()).coerceIn(0f, 1f)).fillMaxHeight().background(Moon))
+        }
+        RoundButton(state, onRound)
+        Column { state.exercises.forEach { MoveRow(it.exercise.name, target(state, it), 54.dp) } }
+    }
+}
+
+/** Off while paused. Still on after time, so the last round can be counted, until the workout is being saved. */
+@Composable
+private fun RoundButton(state: ConditioningUiState, onRound: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val color = if (state.isPaused) TextPrimary else Ink
+    val rounds = if (state.rounds == 1) "1 round" else "${state.rounds} rounds"
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 184.dp).clip(CutCornerShape(bottomEnd = 28.dp))
+            .background(if (state.isPaused) NightRaised else WolfBlue)
+            .clickable(enabled = !state.isPaused && !state.isSaving, role = Role.Button) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onRound()
+            }
+            .semantics {
+                contentDescription = if (state.isPaused) "Paused" else "Log a round"
+                stateDescription = rounds
+            }
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
+    ) {
+        BigText(rounds.uppercase(), 84.dp, Modifier.clearAndSetSemantics {}, color)
+        Text(
+            if (state.isPaused) "Paused" else "Tap to log a round", Modifier.clearAndSetSemantics {},
+            color = color, style = MaterialTheme.typography.titleLarge
+        )
     }
 }

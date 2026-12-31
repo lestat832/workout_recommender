@@ -22,7 +22,7 @@ import com.workoutapp.presentation.ui.home.workoutTitle
 import com.workoutapp.presentation.viewmodel.WorkoutViewModel
 import kotlinx.coroutines.delay
 
-private const val MESSAGE_MS = 6_000L
+internal const val MESSAGE_MS = 6_000L
 
 @Composable
 fun WorkoutScreen(

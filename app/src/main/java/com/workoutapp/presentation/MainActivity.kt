@@ -180,16 +180,7 @@ fun WorkoutNavigation(
             )
         ) {
             ConditioningWorkoutScreen(
-                onWorkoutComplete = {
-                    navController.navigate("home") {
-                        popUpTo("conditioning_workout/{gymId}?format={format}") { inclusive = true }
-                    }
-                },
-                onNavigateBack = {
-                    navController.navigate("home") {
-                        popUpTo("conditioning_workout/{gymId}?format={format}") { inclusive = true }
-                    }
-                }
+                onWorkoutComplete = { navController.popBackStack("home", inclusive = false) }
             )
         }
         

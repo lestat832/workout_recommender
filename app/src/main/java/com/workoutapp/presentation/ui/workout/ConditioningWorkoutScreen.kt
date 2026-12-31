@@ -53,6 +53,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.usecase.RepPrescriber
+import com.workoutapp.domain.usecase.emomPosition
 import com.workoutapp.presentation.ui.components.FatigueWarningCaption
 import com.workoutapp.presentation.viewmodel.ConditioningWorkoutViewModel
 
@@ -60,8 +61,7 @@ import com.workoutapp.presentation.viewmodel.ConditioningWorkoutViewModel
 @Composable
 fun ConditioningWorkoutScreen(
     viewModel: ConditioningWorkoutViewModel = hiltViewModel(),
-    onWorkoutComplete: () -> Unit,
-    onNavigateBack: () -> Unit = {}
+    onWorkoutComplete: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showCancelDialog by remember { mutableStateOf(false) }
@@ -80,7 +80,6 @@ fun ConditioningWorkoutScreen(
                 TextButton(onClick = {
                     showCancelDialog = false
                     viewModel.cancelWorkout()
-                    onNavigateBack()
                 }) { Text("Cancel Workout") }
             },
             dismissButton = {
@@ -113,7 +112,6 @@ fun ConditioningWorkoutScreen(
                     IconButton(onClick = {
                         if (uiState.isPreview) {
                             viewModel.cancelWorkout()
-                            onNavigateBack()
                         } else {
                             showCancelDialog = true
                         }
@@ -348,11 +346,10 @@ private fun ActiveWorkoutContent(
         )
 
         val listState = rememberLazyListState()
-        LaunchedEffect(uiState.currentStationIndex) {
-            if (uiState.currentStationIndex >= 0) {
-                listState.animateScrollToItem(uiState.currentStationIndex)
-            }
-        }
+        val station = if (uiState.format == WorkoutFormat.EMOM) {
+            emomPosition(uiState.elapsedSeconds, uiState.durationMinutes ?: 20, uiState.exercises.size).station
+        } else -1
+        LaunchedEffect(station) { if (station >= 0) listState.animateScrollToItem(station) }
 
         LazyColumn(
             state = listState,
@@ -371,7 +368,7 @@ private fun ActiveWorkoutContent(
                 ExerciseStationCard(
                     workoutExercise = workoutExercise,
                     repTarget = repTarget,
-                    isActive = index == uiState.currentStationIndex
+                    isActive = index == station
                 )
             }
         }

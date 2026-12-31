@@ -11,7 +11,6 @@ import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.model.WorkoutStatus
 import com.workoutapp.domain.model.WorkoutType
 import com.workoutapp.domain.repository.WorkoutRepository
-import com.workoutapp.domain.usecase.DeleteWorkoutUseCase
 import com.workoutapp.domain.usecase.GenerateConditioningWorkoutUseCase
 import com.workoutapp.domain.usecase.GenerateConditioningWorkoutUseCase.Companion.AMRAP_DURATION_MINUTES
 import com.workoutapp.domain.usecase.GenerateConditioningWorkoutUseCase.Companion.EMOM_DURATION_MINUTES
@@ -27,13 +26,17 @@ import com.workoutapp.domain.usecase.FatigueAwareness
 import java.util.Date
 import java.util.concurrent.TimeUnit
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.UUID
 import javax.inject.Inject
@@ -46,8 +49,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
     private val exerciseRepository: ExerciseRepository,
     private val generateConditioningWorkoutUseCase: GenerateConditioningWorkoutUseCase,
     private val profileComputerUseCase: ProfileComputerUseCase,
-    private val stravaSyncManager: StravaSyncManager,
-    private val deleteWorkoutUseCase: DeleteWorkoutUseCase
+    private val stravaSyncManager: StravaSyncManager
 ) : AndroidViewModel(application) {
 
     private val gymId: Long? = savedStateHandle["gymId"]
@@ -64,12 +66,21 @@ class ConditioningWorkoutViewModel @Inject constructor(
 
     private var currentWorkout: Workout? = null
 
+    // Serialises every write of this workout. `closed` flips once it is completed or discarded,
+    // and nothing is written after that.
+    private val saveMutex = Mutex()
+    private var closed = false
+
+    // Set the moment Begin is tapped. From then on the stations stay as they are.
+    private var begun = false
+
     // Per-slot history of recent shuffle picks (keyed by WorkoutExercise.id) so
     // repeated taps on the same ↻ icon don't cycle the same few options.
     private val shuffleMemory: MutableMap<String, ArrayDeque<String>> = mutableMapOf()
 
     // One station change at a time, from picking the movement to saving it. A tap
-    // that waits then judges the session limits against the updated stations.
+    // that waits then judges the session limits against the updated stations. Taken before
+    // saveMutex, never after: leaving must not wait for a slow shuffle.
     private val stationMutex = Mutex()
 
     init {
@@ -82,16 +93,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
             try {
                 val id = gymId ?: error("gymId missing from SavedStateHandle")
 
-                // Check for stale conditioning workout — will delete after
-                // successful generation to avoid data loss on failed generation.
-                val stale = workoutRepository.getInProgressConditioningWorkout(id)
-
                 val generated = generateConditioningWorkoutUseCase(id, formatOverride)
-
-                // Generation succeeded — now safe to clean up stale row
-                if (stale != null) {
-                    workoutRepository.deleteWorkout(stale.id)
-                }
 
                 val workoutId = UUID.randomUUID().toString()
                 val calendar = Calendar.getInstance().apply { time = effectiveNow() }
@@ -123,26 +125,36 @@ class ConditioningWorkoutViewModel @Inject constructor(
                     }
                 )
 
-                workoutRepository.createWorkout(workout)
-                workout.exercises.forEach { ex ->
-                    workoutRepository.addExerciseToWorkout(workout.id, ex)
+                // Under the lock, leaving either comes first and nothing is created, or comes later
+                // and finds a finished row to delete. NonCancellable so that closing the screen
+                // mid-write can't leave a row this view model doesn't know about.
+                saveMutex.withLock {
+                    if (closed) return@launch
+                    withContext(NonCancellable) {
+                        // An abandoned earlier draft goes only now, when there is a new one to replace it.
+                        workoutRepository.getInProgressConditioningWorkout(id)?.let { workoutRepository.deleteWorkout(it.id) }
+                        workoutRepository.createWorkoutWithExercises(workout)
+                        currentWorkout = workout
+                    }
                 }
-                currentWorkout = workout
 
                 val fatigueWarning = runCatching { computeFatigueWarning(workout.exercises) }.getOrNull()
+                // runCatching swallows cancellation; if the screen is gone, clean up below instead.
+                ensureActive()
 
-                _uiState.value = ConditioningUiState(
+                // A copy, so that leaving in the meantime is not undone.
+                _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    isPreview = true,
                     format = generated.format,
                     durationMinutes = generated.durationMinutes,
                     exercises = workout.exercises,
                     coachNote = buildCoachNote(generated.format, workout.exercises),
-                    elapsedSeconds = 0,
-                    rounds = 0,
                     fatigueWarning = fatigueWarning
                 )
             } catch (e: Exception) {
+                // A draft that never reached the screen must not stay behind.
+                withContext(NonCancellable) { saveMutex.withLock { deleteDraft() } }
+                if (e is CancellationException) throw e
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     error = e.message ?: "Failed to generate workout"
@@ -157,27 +169,54 @@ class ConditioningWorkoutViewModel @Inject constructor(
             while (!_uiState.value.isCompleted && _uiState.value.elapsedSeconds < durationSec) {
                 delay(1000)
                 if (!_uiState.value.isPaused) {
-                    val next = _uiState.value.elapsedSeconds + 1
-                    val stationIndex = if (_uiState.value.format == WorkoutFormat.EMOM && _uiState.value.exercises.isNotEmpty()) {
-                        (next / 60) % _uiState.value.exercises.size
-                    } else -1
-                    _uiState.value = _uiState.value.copy(
-                        elapsedSeconds = next,
-                        currentStationIndex = stationIndex
-                    )
+                    _uiState.value = _uiState.value.copy(elapsedSeconds = _uiState.value.elapsedSeconds + 1)
                 }
             }
         }
     }
 
+    /** Only the first tap counts: a second clock would run at double speed. */
     fun beginWorkout() {
-        _uiState.value = _uiState.value.copy(isPreview = false)
-        runTimer()
+        if (begun || _uiState.value.isLoading || currentWorkout == null) return
+        begun = true
+        viewModelScope.launch {
+            // A swap that is being stored right now is shown first, so the workout starts with what is stored.
+            saveMutex.withLock {
+                if (closed) return@launch
+                _uiState.value = _uiState.value.copy(isPreview = false)
+            }
+            runTimer()
+        }
     }
+
+    /**
+     * Stores changed stations and then shows them. False when they stay as they were: the workout
+     * has begun or is closed, which can happen while the new ones are being picked, or storing failed.
+     */
+    private suspend fun changeStations(stations: List<WorkoutExercise>, store: suspend () -> Unit): Boolean =
+        saveMutex.withLock {
+            if (begun || closed) return false
+            try {
+                store()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("FortisLupus", "Could not store the changed stations", e)
+                _uiState.value = _uiState.value.copy(message = CHANGE_FAILED_MESSAGE)
+                return false
+            }
+            currentWorkout = currentWorkout?.copy(exercises = stations)
+            _uiState.value = _uiState.value.copy(
+                exercises = stations,
+                coachNote = buildCoachNote(_uiState.value.format, stations)
+            )
+            true
+        }
 
     fun shuffleExercise(exerciseId: String) {
         viewModelScope.launch {
             stationMutex.withLock {
+                if (begun || closed) return@launch
                 val index = _uiState.value.exercises.indexOfFirst { it.id == exerciseId }
                 if (index < 0) return@launch
                 val current = _uiState.value.exercises[index]
@@ -235,14 +274,8 @@ class ConditioningWorkoutViewModel @Inject constructor(
                 val updatedExercises = _uiState.value.exercises.map {
                     if (it.id == exerciseId) replacement else it
                 }
-                _uiState.value = _uiState.value.copy(
-                    exercises = updatedExercises,
-                    coachNote = buildCoachNote(_uiState.value.format, updatedExercises)
-                )
-
                 // Update the existing row in-place (same ID, different exercise)
-                currentWorkout = currentWorkout?.copy(exercises = updatedExercises)
-                workoutRepository.updateWorkoutExercise(replacement)
+                changeStations(updatedExercises) { workoutRepository.updateWorkoutExercise(replacement) }
             }
         }
     }
@@ -259,6 +292,7 @@ class ConditioningWorkoutViewModel @Inject constructor(
     fun shuffleAllStations() {
         viewModelScope.launch {
             stationMutex.withLock {
+                if (begun || closed) return@launch
                 val workout = currentWorkout ?: return@launch
                 val id = gymId ?: return@launch
                 // Treat the current preview's movements as also cooldowned so the
@@ -271,8 +305,6 @@ class ConditioningWorkoutViewModel @Inject constructor(
                     generateConditioningWorkoutUseCase(id, workout.format, excludedIds = currentIds)
                 }.getOrNull() ?: return@launch
                 if (generated.exercises.isEmpty()) return@launch
-
-                shuffleMemory.clear()
 
                 val sessionIds = generated.exercises.map { it.id }
                 val newWorkoutExercises = generated.exercises.map { exercise ->
@@ -292,14 +324,10 @@ class ConditioningWorkoutViewModel @Inject constructor(
                 // Replace the exercises on the existing in-progress row so the
                 // workout keeps the same UUID/date (Strava queue, history scan,
                 // and in-progress restore all key on workout id).
-                workoutRepository.replaceExercisesForWorkout(workout.id, newWorkoutExercises)
-                currentWorkout = workout.copy(exercises = newWorkoutExercises)
-
-                _uiState.value = _uiState.value.copy(
-                    exercises = newWorkoutExercises,
-                    coachNote = buildCoachNote(generated.format, newWorkoutExercises),
-                    rounds = 0
-                )
+                val changed = changeStations(newWorkoutExercises) {
+                    workoutRepository.replaceExercisesForWorkout(workout.id, newWorkoutExercises)
+                }
+                if (changed) shuffleMemory.clear()
             }
         }
     }
@@ -362,37 +390,87 @@ class ConditioningWorkoutViewModel @Inject constructor(
         return warning
     }
 
+    /** Call once [ConditioningUiState.message] has been shown. */
+    fun messageShown() {
+        _uiState.value = _uiState.value.copy(message = null)
+    }
+
+    /** Discards the workout and leaves. Does nothing once it is completed. */
     fun cancelWorkout() {
         viewModelScope.launch {
-            currentWorkout?.let { workout ->
-                deleteWorkoutUseCase(workout.id)
+            saveMutex.withLock {
+                if (closed) return@withLock
+                val state = _uiState.value
+                val onScreen = !state.isLoading && state.error == null
+                // A workout that never reached the screen can't be tried again there, so leaving wins.
+                // The next start clears what is left of it.
+                if (!deleteDraft() && onScreen) {
+                    _uiState.value = _uiState.value.copy(message = DISCARD_FAILED_MESSAGE)
+                    return@withLock
+                }
+                closed = true
+                _uiState.value = _uiState.value.copy(isCompleted = true)
             }
         }
     }
 
+    /**
+     * Deletes the unfinished workout. False when it is still stored. Call with [saveMutex] held and
+     * never once [closed]. Skips the delete use case: an unfinished workout is in neither the
+     * training profile nor the Strava queue.
+     */
+    private suspend fun deleteDraft(): Boolean {
+        val workout = currentWorkout ?: return true
+        return try {
+            workoutRepository.deleteWorkout(workout.id)
+            currentWorkout = null
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FortisLupus", "Could not delete the unfinished workout", e)
+            false
+        }
+    }
+
+    /** Saves the workout as it was when Finish was tapped. The clock keeps running, for when saving fails. */
     fun completeWorkout() {
+        val state = _uiState.value
+        val workout = currentWorkout ?: return
+        if (state.isPreview || state.isSaving) return
+        _uiState.value = state.copy(isSaving = true)
+        val completed = workout.copy(status = WorkoutStatus.COMPLETED, completedRounds = state.finishedRounds)
+
         viewModelScope.launch {
-            val workout = currentWorkout ?: return@launch
-            val finalRounds = when (_uiState.value.format) {
-                WorkoutFormat.AMRAP -> _uiState.value.rounds
-                WorkoutFormat.EMOM -> {
-                    val stations = _uiState.value.exercises.size
-                    if (stations > 0) {
-                        // Rounds from actual elapsed time, not planned duration
-                        val elapsedMinutes = _uiState.value.elapsedSeconds / 60
-                        elapsedMinutes / stations
-                    } else null
+            saveMutex.withLock {
+                if (closed) return@withLock
+                try {
+                    workoutRepository.saveWorkout(completed)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Not closed: the workout is still in progress and Finish can be tapped again.
+                    Log.e("FortisLupus", "Could not complete the workout", e)
+                    _uiState.value = _uiState.value.copy(isSaving = false, message = SAVE_FAILED_MESSAGE)
+                    return@withLock
                 }
-                else -> null
+                closed = true
+
+                followUp("Training profile") { profileComputerUseCase.updateAfterWorkout(completed.id) }
+                followUp("Strava queue") { stravaSyncManager.queueWorkout(completed.id) }
+                _uiState.value = _uiState.value.copy(isCompleted = true)
             }
-            val completed = workout.copy(
-                status = WorkoutStatus.COMPLETED,
-                completedRounds = finalRounds
-            )
-            workoutRepository.updateWorkout(completed)
-            profileComputerUseCase.updateAfterWorkout(completed.id)
-            stravaSyncManager.queueWorkout(completed.id)
-            _uiState.value = _uiState.value.copy(isCompleted = true)
+        }
+    }
+
+    /** The workout itself is saved by now, so a step that fails is logged and the rest still run. */
+    private suspend fun followUp(step: String, action: suspend () -> Unit) {
+        try {
+            action()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("FortisLupus", "$step update failed after completing the workout", e)
         }
     }
 }
@@ -407,11 +485,27 @@ data class ConditioningUiState(
     val coachNote: String = "",
     val elapsedSeconds: Int = 0,
     val rounds: Int = 0,
-    val currentStationIndex: Int = -1,
     val error: String? = null,
+    /** From the tap on Finish until it is saved. Goes back to false only when saving failed. */
+    val isSaving: Boolean = false,
+    /** Completed or discarded: time to leave the screen. */
     val isCompleted: Boolean = false,
-    val fatigueWarning: String? = null
-)
+    val fatigueWarning: String? = null,
+    /** Shown once, then cleared with messageShown(). */
+    val message: String? = null
+) {
+    /** The rounds that go to history. An EMOM counts the time that really passed, not the planned duration. */
+    val finishedRounds: Int?
+        get() = when (format) {
+            WorkoutFormat.AMRAP -> rounds
+            WorkoutFormat.EMOM -> if (exercises.isEmpty()) null else elapsedSeconds / 60 / exercises.size
+            WorkoutFormat.STRENGTH -> null
+        }
+}
+
+private const val SAVE_FAILED_MESSAGE = "Couldn't save your workout. Try again."
+private const val DISCARD_FAILED_MESSAGE = "Couldn't discard your workout. Try again."
+private const val CHANGE_FAILED_MESSAGE = "Couldn't change the stations. Try again."
 
 // Matches strength side (dropped from 3 → 2 on 2026-04-20). Conditioning
 // bucket pools are small by catalog design, so a smaller memory window

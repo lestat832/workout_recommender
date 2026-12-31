@@ -47,6 +47,7 @@ import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.usecase.RepPrescriber
 import com.workoutapp.domain.usecase.clockText
 import com.workoutapp.domain.usecase.emomPosition
+import com.workoutapp.domain.usecase.stationsAfter
 import com.workoutapp.presentation.ui.components.*
 import com.workoutapp.presentation.ui.theme.*
 import com.workoutapp.presentation.viewmodel.ConditioningUiState
@@ -287,9 +288,9 @@ private fun ColumnScope.Emom(state: ConditioningUiState, minutes: Int) {
             }
         }
         if (!over) Column {
-            (1 until state.exercises.size).forEach { step ->
-                val ex = state.exercises[(at.station + step) % state.exercises.size]
-                if (step == 1) MoveRow(ex.exercise.name, target(state, ex), 64.dp, 21, 32, lead = "Next")
+            stationsAfter(state.elapsedSeconds, minutes, state.exercises.size).forEachIndexed { i, station ->
+                val ex = state.exercises[station]
+                if (i == 0) MoveRow(ex.exercise.name, target(state, ex), 64.dp, 21, 32, lead = "Next")
                 else MoveRow(ex.exercise.name, target(state, ex), 50.dp, 17, 25, TextMuted, lead = "Then")
             }
         }

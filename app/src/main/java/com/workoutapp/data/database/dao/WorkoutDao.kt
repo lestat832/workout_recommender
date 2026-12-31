@@ -97,15 +97,19 @@ interface WorkoutDao {
         if (entities.isNotEmpty()) insertWorkoutExercises(entities)
     }
 
-    /** Exercises and status together, so an interrupted save can't leave half a workout. */
+    /**
+     * Exercises and status together, so an interrupted save can't leave half a workout. Throws when
+     * the workout is gone, so that nobody is told it was saved.
+     */
     @Transaction
     suspend fun saveWorkout(workout: WorkoutEntity, exercises: List<WorkoutExerciseEntity>) {
         replaceWorkoutExercises(workout.id, exercises)
-        updateWorkout(workout)
+        check(updateWorkout(workout) == 1) { "The workout to save is not stored any more" }
     }
     
+    /** The number of workouts that were changed. */
     @Update
-    suspend fun updateWorkout(workout: WorkoutEntity)
+    suspend fun updateWorkout(workout: WorkoutEntity): Int
     
     @Update
     suspend fun updateWorkoutExercise(exercise: WorkoutExerciseEntity)

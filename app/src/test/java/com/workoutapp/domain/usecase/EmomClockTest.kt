@@ -21,5 +21,14 @@ class EmomClockTest {
     @Test fun `no stations does not crash`() =
         assertEquals(EmomPosition(0, 1, 1, 0), emomPosition(10, 20, 0))
 
+    @Test fun `what comes next stops at the last minute`() {
+        assertEquals(listOf(1, 2, 3), stationsAfter(0, 20, 4))
+        assertEquals(listOf(3, 0, 1), stationsAfter(2 * 60, 20, 4))
+        assertEquals(listOf(3), stationsAfter(18 * 60, 20, 4))
+        assertEquals(emptyList<Int>(), stationsAfter(19 * 60, 20, 4))
+        assertEquals(emptyList<Int>(), stationsAfter(20 * 60, 20, 4))
+        assertEquals(emptyList<Int>(), stationsAfter(0, 20, 0))
+    }
+
     @Test fun `clock text pads`() = assertEquals("08:05", clockText(485))
 }

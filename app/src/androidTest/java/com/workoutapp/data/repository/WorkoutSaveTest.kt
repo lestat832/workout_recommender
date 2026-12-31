@@ -52,6 +52,11 @@ class WorkoutSaveTest {
         assertEquals(listOf("e2"), db.workoutDao().getWorkoutExercises("w").map { it.id })
     }
 
+    @Test fun savingAWorkoutThatIsGoneFailsAndLeavesNothing() = runBlocking {
+        assertTrue(runCatching { repo.saveWorkout(workout(WorkoutStatus.COMPLETED)) }.isFailure)
+        assertEquals(emptyList<String>(), db.workoutDao().getWorkoutExercises("w").map { it.id })
+    }
+
     @Test fun anOldConditioningWorkoutIsFoundByItsOwnDate() = runBlocking {
         val april = Calendar.getInstance().apply { clear(); set(2026, Calendar.APRIL, 27, 5, 0) }.time
         repo.createWorkoutWithExercises(workout(WorkoutStatus.COMPLETED, april, WorkoutFormat.AMRAP))

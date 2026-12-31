@@ -131,7 +131,8 @@ fun WorkoutNavigation(
                             "workout/$gymId$q"
                         }
                     }
-                    navController.navigate(route)
+                    // A double tap must not open two workouts, which would delete each other's draft.
+                    navController.navigate(route) { launchSingleTop = true }
                 },
                 onNavigateToSettings = {
                     navController.navigate("settings")

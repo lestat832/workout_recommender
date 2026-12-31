@@ -15,3 +15,9 @@ fun emomPosition(elapsedSeconds: Int, durationMinutes: Int, stations: Int): Emom
 }
 
 fun clockText(seconds: Int): String = "%02d:%02d".format(seconds / 60, seconds % 60)
+
+/** The other stations in the order they come up, without any that would start after the last minute. */
+fun stationsAfter(elapsedSeconds: Int, durationMinutes: Int, stations: Int): List<Int> {
+    val minute = elapsedSeconds / 60
+    return (minute + 1 until minOf(minute + stations, durationMinutes)).map { it % stations }
+}

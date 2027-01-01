@@ -4,7 +4,7 @@ import com.workoutapp.domain.model.MuscleGroup
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutFormat
-import com.workoutapp.domain.model.WorkoutType
+import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.RepPrescriber
 import com.workoutapp.domain.usecase.formatLoad
 import kotlin.math.roundToInt
@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
  *
  * Example output:
  * ```
- * 💪 PUSH Workout
+ * 💪 Push and legs workout
  *
  * Chest:
  * • Barbell Bench Press: 3×10 @ 135 lbs
@@ -51,7 +51,7 @@ object StravaDescriptionFormatter {
     ): String {
         return buildString {
             // Header with emoji
-            appendLine(formatHeader(workout.type))
+            appendLine(formatHeader(workout))
             appendLine()
 
             // Group exercises by muscle groups
@@ -112,14 +112,10 @@ object StravaDescriptionFormatter {
     }
 
     /**
-     * Format the workout header with emoji
+     * Format the workout header with emoji, the same text as the activity's name
      */
-    private fun formatHeader(workoutType: WorkoutType): String {
-        return when (workoutType) {
-            WorkoutType.PUSH -> "💪 PUSH Workout"
-            WorkoutType.PULL -> "🔥 PULL Workout"
-        }
-    }
+    private fun formatHeader(workout: Workout): String =
+        "💪 ${FullBody.title(FullBody.done(workout))} workout"
 
     /**
      * Group exercises by their primary muscle group

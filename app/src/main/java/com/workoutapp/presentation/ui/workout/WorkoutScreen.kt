@@ -15,10 +15,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.workoutapp.R
+import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.SetFlow
 import com.workoutapp.presentation.ui.components.WolfIconButton
 import com.workoutapp.presentation.ui.components.WolfScreen
-import com.workoutapp.presentation.ui.home.workoutTitle
 import com.workoutapp.presentation.viewmodel.WorkoutViewModel
 import kotlinx.coroutines.delay
 
@@ -92,7 +92,7 @@ fun WorkoutScreen(
         BackHandler(onBack = leave)
 
         WolfScreen(
-            title = viewModel.getCurrentWorkoutType()?.let { workoutTitle(it, null) }.orEmpty(),
+            title = if (uiState.exercises.isEmpty()) "Full body" else FullBody.title(uiState.exercises.map { it.exercise }),
             onBack = leave,
             actions = {
                 if (uiState.exercises.isNotEmpty()) WolfIconButton(R.drawable.ic_shuffle, "Shuffle all exercises", { showShuffleAllDialog = true })
@@ -194,7 +194,7 @@ fun WorkoutScreen(
         AlertDialog(
             onDismissRequest = { showShuffleAllDialog = false },
             title = { Text("Shuffle all exercises?") },
-            text = { Text("This regenerates the whole workout. Any logged sets will be cleared.") },
+            text = { Text("Pick a new press, pull and leg exercise. Sets logged on those will be cleared. Core stays.") },
             confirmButton = {
                 TextButton(
                     onClick = {

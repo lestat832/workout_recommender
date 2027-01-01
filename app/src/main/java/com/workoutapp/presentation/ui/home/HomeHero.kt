@@ -26,18 +26,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workoutapp.R
 import com.workoutapp.domain.model.Gym
+import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutFormat
-import com.workoutapp.domain.model.WorkoutType
+import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.WeekDay
 import com.workoutapp.presentation.ui.components.*
 import com.workoutapp.presentation.ui.theme.*
 import java.text.DateFormatSymbols
 import java.util.Calendar
 
-fun workoutTitle(type: WorkoutType, format: WorkoutFormat?): String = when (format) {
+fun workoutTitle(workout: Workout): String = when (workout.format) {
     WorkoutFormat.EMOM -> "Pack Run, EMOM"
     WorkoutFormat.AMRAP -> "Pack Run, AMRAP"
-    else -> if (type == WorkoutType.PUSH) "Alpha Training" else "Pack Strength"
+    WorkoutFormat.STRENGTH -> FullBody.title(FullBody.done(workout))
 }
 
 /** "Week 2 of 4 · Volume phase · Add reps" reads better as "Week 2 of 4: add reps". */
@@ -50,7 +51,7 @@ fun shortPhase(label: String): String {
 fun HomeHero(
     date: String, title: String, detail: String, phase: String?, hint: String?,
     canStart: Boolean, stravaConnected: Boolean,
-    onStart: () -> Unit, onSkip: () -> Unit, onTitleTap: () -> Unit, onSettings: () -> Unit,
+    onStart: () -> Unit, onSwitch: (() -> Unit)?, onTitleTap: () -> Unit, onSettings: () -> Unit,
     settingsMenu: @Composable () -> Unit
 ) {
     Box(Modifier.fillMaxWidth()) {
@@ -88,7 +89,7 @@ fun HomeHero(
             }
             Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 WolfButton("Begin the hunt", onStart, Modifier.weight(1f), enabled = canStart)
-                QuietButton("Skip", onSkip, enabled = canStart)
+                onSwitch?.let { QuietButton("Switch", it, enabled = canStart) }
             }
         }
     }

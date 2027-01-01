@@ -4,7 +4,7 @@ import com.workoutapp.data.remote.strava.StravaActivityRequest
 import com.workoutapp.domain.formatter.StravaDescriptionFormatter
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutFormat
-import com.workoutapp.domain.model.WorkoutType
+import com.workoutapp.domain.usecase.FullBody
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -12,7 +12,7 @@ import java.util.*
  * Maps Workout domain model to Strava API request format
  *
  * Handles:
- * - Activity naming (💪 PUSH Workout / 🔥 PULL Workout)
+ * - Activity naming (💪 Full body workout / 🔥 EMOM Workout)
  * - Date formatting (ISO-8601 format: yyyy-MM-dd'T'HH:mm:ss'Z')
  * - Duration calculation (seconds)
  * - Description formatting (Format A with muscle group organization)
@@ -58,16 +58,13 @@ object WorkoutToStravaMapper {
     }
 
     /**
-     * Format activity name with emoji based on workout format/type
+     * Format activity name with emoji based on what was done
      */
     private fun formatActivityName(workout: Workout): String {
         return when (workout.format) {
             WorkoutFormat.EMOM -> "\uD83D\uDD25 EMOM Workout"
             WorkoutFormat.AMRAP -> "\uD83D\uDD25 AMRAP Workout"
-            else -> when (workout.type) {
-                WorkoutType.PUSH -> "\uD83D\uDCAA PUSH Workout"
-                WorkoutType.PULL -> "\uD83D\uDD25 PULL Workout"
-            }
+            else -> "💪 ${FullBody.title(FullBody.done(workout))} workout"
         }
     }
 

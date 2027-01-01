@@ -61,7 +61,7 @@ fun HistoryRow(workout: Workout, totalWeight: Float, onDelete: () -> Unit) {
     ) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(workoutTitle(workout.type, workout.format.takeIf { conditioning }), style = MaterialTheme.typography.titleMedium)
+                Text(workoutTitle(workout), style = MaterialTheme.typography.titleMedium)
                 Text(
                     SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault()).format(workout.date),
                     style = MaterialTheme.typography.bodySmall, color = TextMuted

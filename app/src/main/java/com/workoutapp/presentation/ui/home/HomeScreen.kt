@@ -45,7 +45,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.workoutapp.domain.model.GymWorkoutStyle
 import com.workoutapp.domain.model.WorkoutFormat
-import com.workoutapp.domain.model.WorkoutType
 import com.workoutapp.presentation.ui.theme.NightBg
 import com.workoutapp.presentation.ui.theme.TextMuted
 import com.workoutapp.presentation.ui.theme.display
@@ -65,7 +64,7 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel(),
     stravaAuthViewModel: com.workoutapp.presentation.settings.StravaAuthViewModel = androidx.hilt.navigation.compose.hiltViewModel(),
     hevyImportViewModel: com.workoutapp.presentation.viewmodel.HevyImportViewModel = hiltViewModel(),
-    onStartWorkout: (Long, GymWorkoutStyle, WorkoutType?, WorkoutFormat?) -> Unit,
+    onStartWorkout: (Long, GymWorkoutStyle, WorkoutFormat?) -> Unit,
     onNavigateToSettings: () -> Unit = {}
 ) {
     val recentWorkouts by viewModel.recentWorkouts.collectAsState()
@@ -78,7 +77,6 @@ fun HomeScreen(
     }
     val gyms by viewModel.gyms.collectAsState()
     val selectedGymId by viewModel.selectedGymId.collectAsState()
-    val nextWorkoutType by viewModel.nextWorkoutType.collectAsState()
     val selectedGymStyle by viewModel.selectedGymStyle.collectAsState()
     val nextWorkoutFormat by viewModel.nextWorkoutFormat.collectAsState()
     val blockIndicator by viewModel.blockIndicator.collectAsState()
@@ -172,22 +170,21 @@ fun HomeScreen(
             item {
                 HomeHero(
                     date = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(today),
-                    title = if (conditioning) "Pack Run" else workoutTitle(nextWorkoutType, null),
+                    title = if (conditioning) "Pack Run" else "Full body",
                     detail = when {
                         conditioning && nextWorkoutFormat == WorkoutFormat.EMOM -> "EMOM, 20 minutes"
                         conditioning && nextWorkoutFormat == WorkoutFormat.AMRAP -> "AMRAP, 15 minutes"
                         conditioning -> "EMOM or AMRAP"
-                        nextWorkoutType == WorkoutType.PUSH -> "Chest, shoulders and triceps"
-                        else -> "Legs, back and biceps"
+                        else -> "Push, pull and legs"
                     },
                     phase = blockIndicator, hint = intensityHint,
                     canStart = selectedGymId != null && selectedGymStyle != null,
                     stravaConnected = connected,
                     onStart = {
                         val id = selectedGymId; val style = selectedGymStyle
-                        if (id != null && style != null) onStartWorkout(id, style, nextWorkoutType, nextWorkoutFormat)
+                        if (id != null && style != null) onStartWorkout(id, style, nextWorkoutFormat)
                     },
-                    onSkip = viewModel::skip,
+                    onSwitch = if (conditioning) viewModel::switchFormat else null,
                     onTitleTap = {
                         tapCount++
                         if (tapCount >= 5) { showDebugMenu = !showDebugMenu; tapCount = 0 }

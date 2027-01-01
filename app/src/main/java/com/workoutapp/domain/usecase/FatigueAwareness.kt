@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
  * Passive fatigue warnings — does not change prescriptions.
  *
  * Two signals:
- *  1. Muscle overlap: today's plan hits a muscle group trained <48h ago.
+ *  1. Muscle overlap: today's plan hits a muscle group trained <48h ago, or <24h for strength.
  *  2. Intensity stacking: last two completed sessions were HARD and today is also HARD.
  *
  * Classification rules (derived from best-practice trainer guidance, not measured):
@@ -24,6 +24,8 @@ import java.util.concurrent.TimeUnit
 object FatigueAwareness {
 
     const val OVERLAP_WINDOW_HOURS = 48L
+    /** Full body workouts share every muscle, so 48 hours would warn on almost every one. */
+    const val STRENGTH_OVERLAP_WINDOW_HOURS = 24L
     const val INTENSITY_STACK_THRESHOLD = 2
     const val INTENSITY_LOOKBACK_DAYS = 7L
     private const val EMOM_HARD_MINUTES = 20
@@ -52,17 +54,18 @@ object FatigueAwareness {
 
     /**
      * Returns a warning if any planned muscle group was trained in a completed
-     * workout within OVERLAP_WINDOW_HOURS of [now]. Else null.
+     * workout within [windowHours] of [now]. Else null.
      */
     fun checkMuscleOverlap(
         plannedMuscleGroups: Set<MuscleGroup>,
         recentWorkouts: List<CompletedWorkoutSummary>,
-        now: Date
+        now: Date,
+        windowHours: Long = OVERLAP_WINDOW_HOURS
     ): String? {
         val planned = plannedMuscleGroups - OVERLAP_EXCLUDED_MUSCLES
         if (planned.isEmpty()) return null
 
-        val windowStart = now.time - TimeUnit.HOURS.toMillis(OVERLAP_WINDOW_HOURS)
+        val windowStart = now.time - TimeUnit.HOURS.toMillis(windowHours)
 
         val overlaps = mutableMapOf<MuscleGroup, Long>() // muscle -> hours since most-recent hit
         for (w in recentWorkouts) {

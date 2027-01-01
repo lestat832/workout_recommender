@@ -4,8 +4,12 @@ import com.workoutapp.data.utils.ExerciseMapper
 import com.workoutapp.domain.model.EquipmentType
 import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.ExerciseCategory
+import com.workoutapp.domain.model.LoadingPattern
 import com.workoutapp.domain.model.MuscleGroup
+import com.workoutapp.domain.model.SetPrescription
+import com.workoutapp.domain.model.SetType
 import com.workoutapp.domain.model.Workout
+import com.workoutapp.domain.model.WorkoutPrescription
 import java.util.Date
 import kotlin.random.Random
 
@@ -17,6 +21,8 @@ object FullBody {
     /** The id the Hevy import uses, so both add to the same history. */
     const val SIT_UPS = "hevy_sit_up"
     val CORE_IDS = listOf(BACK_RAISES, SIT_UPS)
+    /** How many main lifts a workout has, and the position of everything that is none. */
+    const val MAIN_LIFTS = 3
 
     private const val BARBELL_BENCH = "1"
     private const val DIPS = "27"
@@ -116,6 +122,23 @@ object FullBody {
     private fun benchIsOverdue(lastPerformed: Map<String, Date>, now: Date): Boolean {
         val days = ExerciseFreshness.daysSinceLastPerformed(BARBELL_BENCH, lastPerformed, now) ?: return false
         return days >= BENCH_OVERDUE_DAYS
+    }
+
+    /** The same every time, recovery weeks included. Null for other core exercises, which follow their history. */
+    fun corePlan(exerciseId: String): WorkoutPrescription? =
+        if (exerciseId !in CORE_IDS) null
+        else WorkoutPrescription(List(2) { SetPrescription(SetType.WORKING, 25, 25) }, "2 sets of 25", LoadingPattern.FLAT, bodyweightOnly = true)
+
+    /**
+     * 0 for the press, 1 for the pull, 2 for legs, which decides sets and training block. The place belongs to
+     * the kind of lift, so removing one does not move the others. Core and anything extra get [MAIN_LIFTS].
+     */
+    fun positions(exercises: List<Exercise>): List<Int> {
+        val taken = mutableSetOf<LiftSlot>()
+        return exercises.map { exercise ->
+            val slot = slotOf(exercise)?.takeIf { it != LiftSlot.CORE && exercise in mainLifts(it, listOf(exercise)) }
+            if (slot != null && taken.add(slot)) slot.ordinal else MAIN_LIFTS
+        }
     }
 
     /** A main lift is swapped for another main lift. An accessory keeps to a shared muscle, so triceps do not become a row. */

@@ -57,4 +57,25 @@ class StrengthSetPrescriberTest {
         val p = StrengthSetPrescriber.prescribeFromProfile(0, profile(2f), "Dumbbell", isDeloadWeek = true)
         assertTrue(SetPrefiller.fromPrescription(p, "Dumbbell").all { it.weight > 0f })
     }
+
+    @Test fun `a recovery week lightens the third lift too, and nothing after it`() {
+        fun sets(position: Int, deload: Boolean) =
+            StrengthSetPrescriber.prescribe(positionInWorkout = position, history = emptyList(), isDeloadWeek = deload).targetSets
+        assertEquals(listOf(4, 4, 4, 3), (0..3).map { sets(it, false) })
+        assertEquals(listOf(3, 3, 3, 3), (0..3).map { sets(it, true) })
+    }
+
+    @Test fun `a recovery week is lighter for bodyweight lifts too`() {
+        fun bodyweightProfile(sets: Int) = ExerciseProfile(
+            "x", bodyweightOnly = true, preferredWorkingSets = sets, preferredRepsMin = 8, preferredRepsMax = 10, strengthSessionCount = 5
+        )
+        fun plan(sets: Int, deload: Boolean) =
+            StrengthSetPrescriber.prescribeFromProfile(2, bodyweightProfile(sets), "Bodyweight", isDeloadWeek = deload)
+        fun reps(sets: Int, deload: Boolean) = plan(sets, deload).workingSets.map { it.targetRepsMin to it.targetRepsMax }
+        assertEquals("a set less", List(3) { 8 to 10 }, reps(4, true))
+        assertEquals("already at two sets, so fewer reps", List(2) { 6 to 8 }, reps(2, true))
+        assertEquals(List(2) { 8 to 10 }, reps(2, false))
+        assertEquals("Deload · 3 working sets — recovery week", plan(4, true).rationale)
+        assertEquals("Deload · fewer reps, 2 working sets — recovery week", plan(2, true).rationale)
+    }
 }

@@ -491,6 +491,7 @@ class WorkoutViewModel @Inject constructor(
      * For each exercise in the freshly generated workout, try the profile-aware
      * prescriber first (per-set weights based on loading pattern). Falls back to
      * the legacy history-based prescriber for exercises without a profile.
+     * Back raises and sit ups are the same every time.
      */
     private suspend fun buildPrescriptions(
         exercises: List<WorkoutExercise>
@@ -514,13 +515,15 @@ class WorkoutViewModel @Inject constructor(
             }
         } else emptyList()
 
+        val positions = FullBody.positions(exercises.map { it.exercise })
         return exercises.mapIndexed { index, workoutExercise ->
+            FullBody.corePlan(workoutExercise.exercise.id)?.let { return@mapIndexed workoutExercise.id to it }
             val profile = profiles[workoutExercise.exercise.id]
 
             val prescription = if (profile != null && profile.strengthSessionCount >= 2) {
                 // Profile-aware: per-set prescriptions with loading pattern
                 StrengthSetPrescriber.prescribeFromProfile(
-                    positionInWorkout = index,
+                    positionInWorkout = positions[index],
                     profile = profile,
                     equipment = workoutExercise.exercise.equipment,
                     weekInBlock = blockState?.weekInBlock ?: 1,
@@ -533,7 +536,7 @@ class WorkoutViewModel @Inject constructor(
                     .mapNotNull { w -> w.exercises.firstOrNull { it.exercise.id == targetId } }
                     .take(2)
                 val legacy = StrengthSetPrescriber.prescribe(
-                    positionInWorkout = index,
+                    positionInWorkout = positions[index],
                     history = history,
                     equipment = workoutExercise.exercise.equipment,
                     progressionRate = profiles[workoutExercise.exercise.id]?.progressionRateLbPerMonth,
@@ -681,13 +684,14 @@ class WorkoutViewModel @Inject constructor(
     private suspend fun computeFatigueWarning(exercises: List<WorkoutExercise>): String? {
         if (exercises.isEmpty()) return null
         val now = effectiveNow()
-        val since = Date(now.time - TimeUnit.HOURS.toMillis(FatigueAwareness.OVERLAP_WINDOW_HOURS))
+        val since = Date(now.time - TimeUnit.HOURS.toMillis(FatigueAwareness.STRENGTH_OVERLAP_WINDOW_HOURS))
         val recent = workoutRepository.getCompletedWorkoutSummariesSince(since)
         val plannedMuscles = exercises.flatMap { it.exercise.muscleGroups }.toSet()
         val warning = FatigueAwareness.checkMuscleOverlap(
             plannedMuscleGroups = plannedMuscles,
             recentWorkouts = recent,
-            now = now
+            now = now,
+            windowHours = FatigueAwareness.STRENGTH_OVERLAP_WINDOW_HOURS
         )
         if (warning != null) {
             Log.d("FortisLupus", "Fatigue overlap (strength): $warning")

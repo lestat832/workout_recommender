@@ -9,6 +9,7 @@ import com.workoutapp.domain.model.ExerciseCategory.*
 import com.workoutapp.domain.model.MuscleGroup
 import com.workoutapp.domain.model.MuscleGroup.*
 import com.workoutapp.domain.model.Set as WorkoutSet
+import com.workoutapp.domain.model.SetType
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutFormat
@@ -180,5 +181,21 @@ class FullBodyTest {
         assertEquals(1f, FullBody.pushPullRatio(listOf(all, all)))
         assertEquals(2f, FullBody.pushPullRatio(listOf(all, press)))
         assertEquals(1f, FullBody.pushPullRatio(emptyList()))
+    }
+
+    @Test fun `back raises and sit ups are always two sets of 25`() {
+        FullBody.CORE_IDS.forEach { id ->
+            val plan = FullBody.corePlan(id)!!
+            assertEquals(listOf(25 to 25, 25 to 25), plan.sets.map { it.targetRepsMin to it.targetRepsMax })
+            assertTrue(plan.sets.all { it.setType == SetType.WORKING && it.recommendedWeight == null })
+        }
+        assertNull(FullBody.corePlan("custom_plank"))
+    }
+
+    @Test fun `only the first press, pull and leg exercise are main lifts`() {
+        assertEquals(listOf(0, 1, 2, 3, 3), FullBody.positions(listOf(bench, row, squat, backRaises, sitUps)))
+        assertEquals("press removed", listOf(1, 2, 3, 3), FullBody.positions(listOf(row, squat, backRaises, sitUps)))
+        assertEquals("curls added", listOf(1, 2, 3, 3), FullBody.positions(listOf(row, squat, backRaises, curl)))
+        assertEquals("a second press", listOf(0, 1, 2, 3), FullBody.positions(listOf(bench, row, squat, incline)))
     }
 }

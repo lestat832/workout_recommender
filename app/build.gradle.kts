@@ -67,6 +67,10 @@ android {
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.7"
     }
+    testOptions {
+        // The set prescriber logs. Without this every android.util.Log call throws in unit tests.
+        unitTests.isReturnDefaultValues = true
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

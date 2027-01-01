@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutFormat
+import com.workoutapp.domain.usecase.formatLoad
 import com.workoutapp.presentation.ui.components.Rule
 import com.workoutapp.presentation.ui.theme.TextMuted
 import com.workoutapp.presentation.ui.theme.display
@@ -163,7 +164,7 @@ fun ExerciseDetailRow(workoutExercise: com.workoutapp.domain.model.WorkoutExerci
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "${if (set.weight % 1f == 0f) set.weight.toInt() else set.weight} lb \u00d7 ${set.reps} reps",
+                            text = "${formatLoad(set.weight)} lb \u00d7 ${set.reps} reps",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }

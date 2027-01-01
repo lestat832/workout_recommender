@@ -1,0 +1,62 @@
+package com.workoutapp.data.repository
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.workoutapp.data.database.WorkoutDatabase
+import com.workoutapp.domain.model.*
+import com.workoutapp.domain.model.Set as WorkoutSet
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.Calendar
+import java.util.Date
+
+@RunWith(AndroidJUnit4::class)
+class WorkoutSaveTest {
+    private lateinit var db: WorkoutDatabase
+    private lateinit var repo: WorkoutRepositoryImpl
+    private val bench = Exercise("bench", "Bench Press", listOf(MuscleGroup.CHEST), "Barbell", WorkoutType.PUSH)
+
+    @Before fun open() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        db = Room.inMemoryDatabaseBuilder(context, WorkoutDatabase::class.java).build()
+        repo = WorkoutRepositoryImpl(db.workoutDao(), db.exerciseDao())
+        ExerciseRepositoryImpl(db.exerciseDao(), context).createCustomExercise(bench)
+    }
+
+    @After fun close() = db.close()
+
+    private fun workout(status: WorkoutStatus, date: Date = Date(), format: WorkoutFormat = WorkoutFormat.STRENGTH) = Workout(
+        "w", date, WorkoutType.PUSH, status, gymId = 1, format = format,
+        exercises = listOf(WorkoutExercise("e", "w", bench, listOf(WorkoutSet(8, 52.5f, true)), rir = 2))
+    )
+
+    @Test fun savingKeepsReserveWeightAndStatus() = runBlocking {
+        repo.createWorkoutWithExercises(workout(WorkoutStatus.IN_PROGRESS))
+        repo.saveWorkout(workout(WorkoutStatus.COMPLETED))
+        val saved = repo.getWorkoutById("w")!!
+        assertEquals(WorkoutStatus.COMPLETED, saved.status)
+        assertEquals(2, saved.exercises.single().rir)
+        assertEquals(52.5f, saved.exercises.single().sets.single().weight)
+    }
+
+    @Test fun savingWithoutAnExerciseRemovesItsRow() = runBlocking {
+        val both = workout(WorkoutStatus.IN_PROGRESS).let { it.copy(exercises = it.exercises + it.exercises.single().copy(id = "e2")) }
+        repo.createWorkoutWithExercises(both)
+        assertEquals(setOf("e", "e2"), db.workoutDao().getWorkoutExercises("w").map { it.id }.toSet())
+        repo.saveWorkout(both.copy(exercises = both.exercises.filter { it.id == "e2" }))
+        assertEquals(listOf("e2"), db.workoutDao().getWorkoutExercises("w").map { it.id })
+    }
+
+    @Test fun anOldConditioningWorkoutIsFoundByItsOwnDate() = runBlocking {
+        val april = Calendar.getInstance().apply { clear(); set(2026, Calendar.APRIL, 27, 5, 0) }.time
+        repo.createWorkoutWithExercises(workout(WorkoutStatus.COMPLETED, april, WorkoutFormat.AMRAP))
+        assertTrue(repo.hasConditioningWorkoutOn(1, WorkoutFormat.AMRAP, april))
+        assertFalse(repo.hasConditioningWorkoutOn(1, WorkoutFormat.EMOM, april))
+        assertFalse(repo.hasConditioningWorkoutOn(1, WorkoutFormat.AMRAP, Date()))
+    }
+}

@@ -47,9 +47,6 @@ class HomeViewModel @Inject constructor(
     private val blockStateRepository: com.workoutapp.domain.repository.BlockStateRepository
 ) : ViewModel() {
 
-    private val _lastWorkout = MutableStateFlow<Workout?>(null)
-    val lastWorkout: StateFlow<Workout?> = _lastWorkout.asStateFlow()
-
     private val _recentWorkouts = MutableStateFlow<List<Workout>>(emptyList())
     val recentWorkouts: StateFlow<List<Workout>> = _recentWorkouts.asStateFlow()
 
@@ -94,13 +91,23 @@ class HomeViewModel @Inject constructor(
     // When the next-workout preview was last recomputed.
     private var previewedAt: java.util.Date? = null
 
+    // The stored training block the preview was made from, and the work on it.
+    private var previewedBlock: Pair<java.util.Date, Int>? = null
+    private var previewJob: Job? = null
+
     /**
      * Call when the screen resumes or the debug date offset changes. The preview depends on the
-     * day (a new week starts over), but on the same day it is left alone so a Skip holds.
+     * day (a new week starts over) and on the training block, which moves on shortly after a
+     * finished workout is stored. When neither changed it is left alone so a Skip holds.
      */
     fun refreshForToday() {
         refreshWeek()
-        previewedAt?.let { if (!isSameDay(it, effectiveNow())) updateNextType(_selectedGymId.value) }
+        val before = previewedAt ?: return
+        val gymId = _selectedGymId.value ?: return
+        viewModelScope.launch {
+            val blockMoved = _selectedGymStyle.value == GymWorkoutStyle.STRENGTH && blockStateRepository.getState(gymId) != previewedBlock
+            if (blockMoved || !isSameDay(before, effectiveNow())) updateNextType(gymId)
+        }
     }
 
     /** All gyms, so a home session still counts while the gym tab is selected. */
@@ -123,7 +130,6 @@ class HomeViewModel @Inject constructor(
     }
 
     init {
-        loadLastWorkout()
         loadGyms()
     }
 
@@ -152,12 +158,6 @@ class HomeViewModel @Inject constructor(
         loadRecentWorkouts(gymId)
     }
     
-    private fun loadLastWorkout() {
-        viewModelScope.launch {
-            _lastWorkout.value = workoutRepository.getLastWorkout()
-        }
-    }
-    
     private fun loadRecentWorkouts(gymId: Long?) {
         recentWorkoutsJob?.cancel()
         if (gymId == null) {
@@ -168,7 +168,7 @@ class HomeViewModel @Inject constructor(
             workoutRepository.getCompletedWorkoutsByGym(gymId).collect { workouts ->
                 // Load full workout details for each workout
                 val detailedWorkouts = workouts.take(50).map { workout ->
-                    workoutRepository.getWorkoutById(workout.id) ?: workout
+                    orNull("Workout ${workout.id}") { workoutRepository.getWorkoutById(workout.id) } ?: workout
                 }
                 _recentWorkouts.value = detailedWorkouts
                 // Recompute next workout type whenever the completed-workouts stream
@@ -179,17 +179,29 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /** One workout that can't be read must not keep Home from opening. */
+    private suspend fun <T> orNull(what: String, read: suspend () -> T): T? = try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.e("FortisLupus", "$what could not be read", e)
+        null
+    }
+
     private fun updateNextType(gymId: Long?) {
         if (gymId == null) return
+        // An older preview could otherwise finish later and put back what it read before.
+        previewJob?.cancel()
         previewedAt = effectiveNow()
         // Update the style first so HomeScreen can branch the card even before
         // the predict call resolves.
         val style = _gyms.value.firstOrNull { it.id == gymId }?.workoutStyle
         _selectedGymStyle.value = style
         if (style == GymWorkoutStyle.CONDITIONING) {
-            viewModelScope.launch {
-                _nextWorkoutFormat.value =
-                    generateConditioningWorkoutUseCase.predictNextFormat(gymId)
+            previewJob = viewModelScope.launch {
+                orNull("Next format") { generateConditioningWorkoutUseCase.predictNextFormat(gymId) }
+                    ?.let { _nextWorkoutFormat.value = it }
                 recomputeIntensityHint(gymId)
             }
             _blockIndicator.value = null
@@ -197,12 +209,13 @@ class HomeViewModel @Inject constructor(
         }
         // Strength gym — clear any stale format from a prior CONDITIONING gym.
         _nextWorkoutFormat.value = null
-        viewModelScope.launch {
-            _nextWorkoutType.value = generateWorkoutUseCase.predictNextType(gymId)
+        previewJob = viewModelScope.launch {
+            orNull("Next type") { generateWorkoutUseCase.predictNextType(gymId) }?.let { _nextWorkoutType.value = it }
             // Null state = no completed workouts yet; show synthetic Week 1 without persisting
             val persisted = blockStateRepository.getState(gymId)
+            previewedBlock = persisted
             val (blockStart, blockNumber) = persisted ?: (java.util.Date() to 1)
-            val lastWorkout = workoutRepository.getLastCompletedWorkoutByGym(gymId)
+            val lastWorkout = orNull("Last workout") { workoutRepository.getLastCompletedWorkoutByGym(gymId) }
             val state = com.workoutapp.domain.usecase.BlockPeriodization.computeState(
                 blockStartDate = blockStart,
                 blockNumber = blockNumber,
@@ -346,7 +359,6 @@ class HomeViewModel @Inject constructor(
                 _importState.value = ImportState.Success(result)
                 
                 // Reload workouts after import
-                loadLastWorkout()
                 loadRecentWorkouts(_selectedGymId.value)
             } catch (e: Exception) {
                 _importState.value = ImportState.Error(e.message ?: "Unknown error occurred")
@@ -388,7 +400,6 @@ class HomeViewModel @Inject constructor(
             importDebugDataUseCase()
             
             // Reload workouts
-            loadLastWorkout()
             loadRecentWorkouts(_selectedGymId.value)
         }
     }
@@ -416,7 +427,6 @@ class HomeViewModel @Inject constructor(
                 )
                 
                 // Reload workouts
-                loadLastWorkout()
                 loadRecentWorkouts(_selectedGymId.value)
             } catch (e: Exception) {
                 _importState.value = ImportState.Error(e.message ?: "Failed to import workouts")

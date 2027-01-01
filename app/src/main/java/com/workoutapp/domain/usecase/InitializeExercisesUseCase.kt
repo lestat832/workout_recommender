@@ -93,6 +93,7 @@ class InitializeExercisesUseCase @Inject constructor(
         private const val KEY_HOME_GYM_POOL_EXPANSION_9_SEEDED = "home_gym_pool_expansion_9_seeded"
         private const val KEY_HOME_GYM_AMRAP_20260422_SEEDED = "home_gym_amrap_20260422_seeded"
         private const val KEY_HOME_GYM_AMRAP_20260427_SEEDED = "home_gym_amrap_20260427_seeded"
+        private const val KEY_SPLIT_SQUAT_HISTORY_MOVED = "split_squat_history_moved"
         const val KEY_INNER_OUTER_THIGH_MERGED = "inner_outer_thigh_merged"
         const val KEY_PROFILE_REBUILD_NEEDED = "profile_rebuild_needed"
 
@@ -484,6 +485,21 @@ class InitializeExercisesUseCase @Inject constructor(
 
             safeRun(KEY_HOME_GYM_AMRAP_20260427_SEEDED) {
                 seedHomeGymAmrap20260427()
+            }
+
+            // Weighted split squats from Hevy were stored as the bodyweight version, so they never shaped its weights.
+            safeRun(KEY_SPLIT_SQUAT_HISTORY_MOVED) {
+                check(prefs.getBoolean(KEY_HEVY_HISTORY_SEEDED, false)) { "the Hevy history is not stored yet" }
+                rebuildGuard.withLock {
+                    val rows = SplitSquatHistory.rowsToMove(
+                        hevyHistorySeeder.bundledWorkouts(), workoutRepository.getAllCompletedWorkoutsWithExercises()
+                    )
+                    android.util.Log.i("InitExercises", "Split squat sessions to move: ${rows.size}")
+                    if (rows.isNotEmpty()) {
+                        prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, true).commit()
+                        check(workoutRepository.moveRowsToExercise(rows, SplitSquatHistory.DUMBBELL_ID)) { "dumbbell split squat is missing" }
+                    }
+                }
             }
 
             // A trailing space in the Hevy name kept this apart from the leg exercise and counted it as chest.

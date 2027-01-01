@@ -28,12 +28,12 @@ class HevyHistorySeeder @Inject constructor(
     private val profileComputer: ProfileComputerUseCase
 ) {
 
-    suspend fun seedFromBundledCsv(gymId: Long? = null): Int {
-        val csvContent = context.resources.openRawResource(R.raw.hevy_export)
-            .bufferedReader()
-            .use { it.readText() }
+    fun bundledWorkouts(): List<HevyWorkoutData> = HevyCsvParser.parseCsvContent(
+        context.resources.openRawResource(R.raw.hevy_export).bufferedReader().use { it.readText() }
+    )
 
-        val hevyWorkouts = HevyCsvParser.parseCsvContent(csvContent)
+    suspend fun seedFromBundledCsv(gymId: Long? = null): Int {
+        val hevyWorkouts = bundledWorkouts()
         if (hevyWorkouts.isEmpty()) return 0
 
         val existingExercises = exerciseRepository.getAllExercises().firstOrNull() ?: emptyList()

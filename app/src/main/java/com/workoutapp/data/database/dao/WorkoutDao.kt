@@ -58,6 +58,17 @@ interface WorkoutDao {
     @Query("UPDATE workout_exercises SET exerciseId = :toId WHERE exerciseId = :fromId")
     suspend fun moveExerciseHistory(fromId: String, toId: String)
 
+    @Query("UPDATE workout_exercises SET exerciseId = :toId WHERE id IN (:rowIds)")
+    suspend fun setExerciseOfRows(rowIds: List<String>, toId: String)
+
+    /** Moves single rows to [toId]. False when that exercise is missing, and then nothing changes. */
+    @Transaction
+    suspend fun moveRowsToExercise(rowIds: List<String>, toId: String): Boolean {
+        if (countExercisesIn(listOf(toId)) != 1) return false
+        setExerciseOfRows(rowIds, toId)
+        return true
+    }
+
     @Query("DELETE FROM exercises WHERE id = :id AND isUserCreated = 1")
     suspend fun deleteUserExercise(id: String)
 
@@ -84,6 +95,13 @@ interface WorkoutDao {
     ) {
         deleteWorkoutExercises(workoutId)
         if (entities.isNotEmpty()) insertWorkoutExercises(entities)
+    }
+
+    /** Exercises and status together, so an interrupted save can't leave half a workout. */
+    @Transaction
+    suspend fun saveWorkout(workout: WorkoutEntity, exercises: List<WorkoutExerciseEntity>) {
+        replaceWorkoutExercises(workout.id, exercises)
+        updateWorkout(workout)
     }
     
     @Update

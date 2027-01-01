@@ -29,6 +29,9 @@ class WorkoutRepositoryImpl @Inject constructor(
         workoutDao.updateWorkout(workout.toEntity())
     }
 
+    override suspend fun saveWorkout(workout: Workout) =
+        workoutDao.saveWorkout(workout.toEntity(), workout.exercises.map { it.toEntity(workout.id) })
+
     override suspend fun deleteWorkout(workoutId: String) {
         workoutDao.deleteWorkoutExercises(workoutId)
         workoutDao.deleteWorkout(workoutId)
@@ -100,15 +103,7 @@ class WorkoutRepositoryImpl @Inject constructor(
     }
 
     override suspend fun addExerciseToWorkout(workoutId: String, exercise: WorkoutExercise) {
-        val entity = WorkoutExerciseEntity(
-            id = exercise.id,
-            workoutId = workoutId,
-            exerciseId = exercise.exercise.id,
-            sets = exercise.sets,
-            prescription = exercise.prescription,
-            rir = exercise.rir
-        )
-        workoutDao.insertWorkoutExercises(listOf(entity))
+        workoutDao.insertWorkoutExercises(listOf(exercise.toEntity(workoutId)))
     }
 
     override suspend fun replaceExercisesForWorkout(
@@ -119,15 +114,7 @@ class WorkoutRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateWorkoutExercise(exercise: WorkoutExercise) {
-        val entity = WorkoutExerciseEntity(
-            id = exercise.id,
-            workoutId = exercise.workoutId,
-            exerciseId = exercise.exercise.id,
-            sets = exercise.sets,
-            prescription = exercise.prescription,
-            rir = exercise.rir
-        )
-        workoutDao.updateWorkoutExercise(entity)
+        workoutDao.updateWorkoutExercise(exercise.toEntity())
     }
 
     override suspend fun getExerciseIdsFromLastWeek(): List<String> {
@@ -157,10 +144,8 @@ class WorkoutRepositoryImpl @Inject constructor(
         workoutDao.reassignWorkouts(oldGymId, newGymId)
     }
 
-    override suspend fun getInProgressStrengthWorkout(gymId: Long): Workout? {
-        val entity = workoutDao.getInProgressStrengthWorkout(gymId) ?: return null
-        return getWorkoutById(entity.id)
-    }
+    override suspend fun getInProgressStrengthWorkoutId(gymId: Long): String? =
+        workoutDao.getInProgressStrengthWorkout(gymId)?.id
 
     override suspend fun getInProgressConditioningWorkout(gymId: Long): Workout? {
         val entity = workoutDao.getInProgressConditioningWorkout(gymId) ?: return null
@@ -185,6 +170,8 @@ class WorkoutRepositoryImpl @Inject constructor(
             workouts.map { it.toEntity() },
             workouts.flatMap { workout -> workout.exercises.map { it.toEntity(workout.id) } }
         )
+
+    override suspend fun moveRowsToExercise(rowIds: List<String>, toId: String): Boolean = workoutDao.moveRowsToExercise(rowIds, toId)
 
     override suspend fun mergeExercise(fromId: String, toId: String): Boolean = workoutDao.mergeExercise(fromId, toId)
 

@@ -19,9 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -46,16 +48,21 @@ fun WolfButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 @Composable
 fun PanelButton(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    selected: Boolean = false, container: Color = NightRaised, height: Dp = 48.dp
+    selected: Boolean = false, container: Color = NightRaised, height: Dp = 48.dp, icon: ImageVector? = null, enabled: Boolean = true
 ) {
-    Box(
+    Row(
         modifier
             .heightIn(min = height)
+            .alpha(if (enabled) 1f else 0.4f)
             .background(if (selected) WolfBlue else container)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center
-    ) { Text(text, style = MaterialTheme.typography.labelLarge, color = if (selected) Ink else TextPrimary, maxLines = 1) }
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+    ) {
+        val color = if (selected) Ink else TextPrimary
+        if (icon != null) Icon(icon, null, Modifier.padding(end = 8.dp).size(20.dp), tint = color)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = color, textAlign = TextAlign.Center, maxLines = 2)
+    }
 }
 
 @Composable
@@ -73,7 +80,7 @@ fun WolfIconButton(@DrawableRes icon: Int, description: String, onClick: () -> U
     IconButton(onClick = onClick) { Icon(painterResource(icon), description, Modifier.size(24.dp), tint = tint) }
 }
 
-/** Full-screen frame: background, system bar and keyboard insets, title bar. */
+/** Full-screen frame: background, system bar insets, title bar. MainActivity's root adds the keyboard inset. */
 @Composable
 fun WolfScreen(
     title: String,

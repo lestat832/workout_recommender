@@ -13,8 +13,12 @@ interface WorkoutRepository {
     suspend fun createWorkout(workout: Workout): String
     suspend fun createWorkoutWithExercises(workout: Workout)
     suspend fun updateWorkout(workout: Workout)
+    /** Replaces the stored exercises and updates the workout row in one transaction. */
+    suspend fun saveWorkout(workout: Workout)
     /** Adds finished workouts and any new exercises in one transaction: all or nothing. */
     suspend fun importWorkouts(workouts: List<Workout>, newExercises: List<Exercise>)
+    /** Moves single stored exercise rows to [toId]. False when that exercise is missing. */
+    suspend fun moveRowsToExercise(rowIds: List<String>, toId: String): Boolean
     /** Moves history from [fromId] to [toId] and removes [fromId]. False when either is missing. */
     suspend fun mergeExercise(fromId: String, toId: String): Boolean
     suspend fun deleteWorkout(workoutId: String)
@@ -35,7 +39,8 @@ interface WorkoutRepository {
     suspend fun getAllCompletedWorkoutsWithExercises(): List<Workout>
     suspend fun reassignWorkouts(oldGymId: Long, newGymId: Long)
     fun getCompletedWorkoutsByGym(gymId: Long): Flow<List<Workout>>
-    suspend fun getInProgressStrengthWorkout(gymId: Long): Workout?
+    /** Only the id, so a stored workout that can't be read can still be discarded. */
+    suspend fun getInProgressStrengthWorkoutId(gymId: Long): String?
     suspend fun getInProgressConditioningWorkout(gymId: Long): Workout?
     suspend fun getExerciseLastPerformedDates(): Map<String, Date>
     suspend fun getCompletedWorkoutSummariesSince(since: Date): List<CompletedWorkoutSummary>

@@ -111,6 +111,11 @@ class FullBodyTest {
         assertEquals(incline, pick(listOf(incline) + others, last = emptyMap(), seed = seed)[0])
     }
 
+    @Test fun `a press with a longer word in its name is still a press`() {
+        val narrow = ex("Narrow Bench Press", STRENGTH_PUSH, CHEST)
+        assertEquals(narrow, pick(listOf(narrow), last = emptyMap())[0])
+    }
+
     @Test fun `what is available`() {
         val fly = ex("custom_trx_y_fly", STRENGTH_PULL, BACK, BICEP, name = "TRX Y Fly")
         val run = ex("run", CARDIO_CONDITIONING, LEGS)

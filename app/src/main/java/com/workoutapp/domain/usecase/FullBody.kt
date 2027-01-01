@@ -30,7 +30,7 @@ object FullBody {
     private const val PULL_UPS = "7"
     private const val BENCH_OVERDUE_DAYS = 14
     /** Chest exercises that are no chest press. They can still be added by hand. */
-    private val NO_PRESS = listOf("Push Press", "Fly", "Crossover", "Pullover", "Shrug", "Row", "Chest Pass")
+    private val NO_PRESS = Regex("""\b(push press|fly|flye|flyes|crossover|pullover|shrug|row|chest pass)\b""", RegexOption.IGNORE_CASE)
     private val MAIN_SLOTS = listOf(LiftSlot.PUSH, LiftSlot.PULL, LiftSlot.LEGS)
 
     /**
@@ -79,7 +79,7 @@ object FullBody {
         val inSlot = pool.filter { slotOf(it) == slot }
         return when (slot) {
             LiftSlot.PUSH -> inSlot.filter {
-                it.id == DIPS || it.muscleGroups.firstOrNull() == MuscleGroup.CHEST && NO_PRESS.none { word -> it.name.contains(word, ignoreCase = true) }
+                it.id == DIPS || it.muscleGroups.firstOrNull() == MuscleGroup.CHEST && !NO_PRESS.containsMatchIn(it.name)
             }
             LiftSlot.PULL -> inSlot.filter { it.muscleGroups.firstOrNull() == MuscleGroup.BACK && !it.name.contains("Fly", ignoreCase = true) }
             LiftSlot.LEGS -> inSlot.filter { it.id in LEG_IDS }.ifEmpty { inSlot }

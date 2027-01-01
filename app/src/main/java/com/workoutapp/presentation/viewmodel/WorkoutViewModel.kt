@@ -349,13 +349,22 @@ class WorkoutViewModel @Inject constructor(
         viewModelScope.launch {
             val workout = currentWorkout ?: return@launch
             val currentExercise = _uiState.value.exercises.find { it.id == exerciseId } ?: return@launch
-            val gym = workout.gymId?.let { gymRepository.getGymById(it) } ?: gymRepository.getDefaultGym()
-            val currentExerciseIds = _uiState.value.exercises.map { it.exercise.id }
-            val similar = FullBody.swapOptions(currentExercise.exercise, generateWorkoutUseCase.pool(gym)).filter { it.id !in currentExerciseIds }
+            val (options, recentExerciseIds) = try {
+                val gym = workout.gymId?.let { gymRepository.getGymById(it) } ?: gymRepository.getDefaultGym()
+                FullBody.swapOptions(currentExercise.exercise, generateWorkoutUseCase.pool(gym)) to workoutRepository.getExerciseIdsFromLastWeek()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("FortisLupus", "Could not swap the exercise", e)
+                _uiState.value = _uiState.value.copy(message = SWAP_FAILED_MESSAGE)
+                return@launch
+            }
+            // Read only now: another swap may have picked one of these while the candidates were loading.
+            val taken = getCurrentExerciseIds()
+            val similar = options.filter { it.id !in taken }
 
             // Softened cooldown: prefer non-recent, fall back to full similar pool when
             // too few candidates. Keeps variety without forcing a hard 7-day wall.
-            val recentExerciseIds = workoutRepository.getExerciseIdsFromLastWeek()
             val preferred = similar.filter { it.id !in recentExerciseIds }
             val poolBeforeMemory = if (preferred.size >= 5) preferred else similar
 
@@ -364,13 +373,11 @@ class WorkoutViewModel @Inject constructor(
             // full pool when memory would empty it — better to repeat than return nothing.
             val memory = shuffleMemory.getOrPut(exerciseId) { ArrayDeque() }
             val poolAfterMemory = poolBeforeMemory.filterNot { it.id in memory }
-            // Another swap may have picked one of these while the candidates were loading.
-            val taken = getCurrentExerciseIds()
-            val pool = poolAfterMemory.ifEmpty { poolBeforeMemory }.filter { it.id !in taken }
+            val pool = poolAfterMemory.ifEmpty { poolBeforeMemory }
 
             if (com.workoutapp.BuildConfig.DEBUG) {
                 android.util.Log.d("FortisLupus",
-                    "shuffle-strength gym=${gym?.name} similar=${similar.size} " +
+                    "shuffle-strength gym=${workout.gymId} similar=${similar.size} " +
                         "afterCooldown=${preferred.size} poolBeforeMemory=${poolBeforeMemory.size} " +
                         "poolAfterMemory=${poolAfterMemory.size}")
             }
@@ -381,18 +388,20 @@ class WorkoutViewModel @Inject constructor(
             // A second tap that lands after another swap is dropped: it was meant for the old exercise.
             if (slot.exercise.id != currentExercise.exercise.id) return@launch
             if (SetFlow.gainedFinishedSet(before = currentExercise.sets, now = slot.sets)) return@launch
-            if (pool.isNotEmpty()) {
-                val picked = pool.random()
-                memory.addLast(picked.id)
-                while (memory.size > SHUFFLE_MEMORY_WINDOW) memory.removeFirst()
-                _uiState.value = _uiState.value.swapped(exerciseId, picked)
-                // Only this slot gets a new plan. The others keep theirs, whose rows may have been
-                // removed along with a set.
-                fillFromPlan(exerciseId, picked.id)
+            if (pool.isEmpty()) {
+                _uiState.value = _uiState.value.copy(message = NOTHING_TO_SWAP_MESSAGE)
+                return@launch
             }
+            val picked = pool.random()
+            memory.addLast(picked.id)
+            while (memory.size > SHUFFLE_MEMORY_WINDOW) memory.removeFirst()
+            _uiState.value = _uiState.value.swapped(exerciseId, picked)
+            // Only this slot gets a new plan. The others keep theirs, whose rows may have been
+            // removed along with a set.
+            fillFromPlan(exerciseId, picked.id)
         }
     }
-    
+
     /**
      * Replaces the press, the pull and the leg exercise, and anything added by hand, with new main
      * lifts. The core rows stay as they are. Reuses GenerateWorkoutUseCase, so the new ones are picked
@@ -910,14 +919,16 @@ fun labelsFor(stored: List<WorkoutExercise>, plans: Map<String, WorkoutPrescript
 
 /**
  * New main lifts, and the core rows as they are now, with their sets and plans. Core that was removed
- * stays removed. While a core row is kept, so is the reason for Back to ask.
+ * stays removed. While a core row is kept, so is the reason for Back to ask. A correction in a core
+ * row stays open, and its exercise with it: opening another one would drop what was typed.
  */
 fun WorkoutUiState.shuffledWith(fresh: List<WorkoutExercise>, plans: Map<String, WorkoutPrescription>): WorkoutUiState {
     val kept = exercises.filter { FullBody.slotOf(it.exercise) == LiftSlot.CORE }
+    val fix = fixing?.takeIf { f -> kept.any { it.id == f.exerciseId } }
     return copy(
         exercises = fresh.filter { FullBody.slotOf(it.exercise) != LiftSlot.CORE } + kept,
         prescriptions = plans + prescriptions.filterKeys { id -> kept.any { it.id == id } },
-        activeExerciseId = null, rest = null, fixing = null,
+        activeExerciseId = fix?.exerciseId, rest = null, fixing = fix,
         edited = edited && kept.isNotEmpty(), restored = restored && kept.isNotEmpty()
     )
 }
@@ -925,10 +936,12 @@ fun WorkoutUiState.shuffledWith(fresh: List<WorkoutExercise>, plans: Map<String,
 private val emptyRow = listOf(WorkoutSet(reps = 0, weight = 0f))
 
 private const val INCOMPLETE_MESSAGE =
-    "Couldn't find a push, a pull and a leg exercise for this gym. If the app was just installed, wait a minute and try again."
+    "Couldn't put a full body workout together for this gym. If the app was just installed, wait a minute and try again."
 private const val SAVE_FAILED_MESSAGE = "Couldn't save your workout. Try again."
 private const val SHUFFLE_CANCELLED_MESSAGE = "Shuffle cancelled because the workout changed."
 private const val SHUFFLE_FAILED_MESSAGE = "Couldn't shuffle the workout. Try again."
+private const val SWAP_FAILED_MESSAGE = "Couldn't swap the exercise. Try again."
+private const val NOTHING_TO_SWAP_MESSAGE = "No other exercise to swap to."
 private const val DISCARD_FAILED_MESSAGE = "Couldn't discard your workout. Try again."
 
 // Number of most-recent completed workouts to scan when building the

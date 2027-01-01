@@ -173,4 +173,32 @@ class WorkoutUiStateTest {
         assertEquals(fresh.take(3), shuffled.exercises)
         assertFalse(shuffled.hasLoggedSets)
     }
+
+    @Test fun `shuffle all keeps a finished core set and its plan, and replaces the plans of the main lifts`() {
+        val done = core(true, false)
+        val plan = warmUpFirst.copy(rationale = "core")
+        val newPlan = warmUpFirst.copy(rationale = "new press")
+        val before = WorkoutUiState(
+            exercises = listOf(ex("old press", false), done),
+            prescriptions = mapOf("old press" to warmUpFirst.copy(rationale = "old press"), "core" to plan)
+        )
+        val shuffled = before.shuffledWith(fresh, mapOf("new press" to newPlan))
+        assertEquals(done, shuffled.exercises.last())
+        assertEquals(mapOf("new press" to newPlan, "core" to plan), shuffled.prescriptions)
+        assertEquals("the new press comes first", "new press", shuffled.activeExercise?.id)
+    }
+
+    @Test fun `a correction on a core row stays open through a shuffle`() {
+        val typed = WorkoutUiState(exercises = listOf(ex("old press", false), core(true, false))).fix("core", 0).type("core", 0, 20, 100f)
+        val shuffled = typed.shuffledWith(fresh, emptyMap())
+        assertEquals("still on screen", WorkoutSet(20, 100f, true), shuffled.shownSet)
+        assertEquals(WorkoutSet(20, 100f, true), shuffled.saveFix().set("core", 0))
+    }
+
+    @Test fun `a correction on a main lift goes with it`() {
+        val typed = WorkoutUiState(exercises = listOf(ex("old press", true), core(false))).fix("old press", 0)
+        val shuffled = typed.shuffledWith(fresh, emptyMap())
+        assertNull(shuffled.fixing)
+        assertEquals("new press", shuffled.activeExercise?.id)
+    }
 }

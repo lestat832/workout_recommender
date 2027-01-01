@@ -13,6 +13,23 @@ import com.workoutapp.domain.repository.WorkoutRepository
 import java.util.Calendar
 import javax.inject.Inject
 
+/**
+ * From the last three sessions, newest first. The middle one, so a recovery week with less weight does not pull
+ * later suggestions down. A new weight counts once it was lifted twice.
+ */
+internal fun usualWeight(newestFirst: List<Float>): Float? = when (newestFirst.size) {
+    0 -> null
+    1 -> newestFirst[0]
+    2 -> newestFirst[0] * 0.6f + newestFirst[1] * 0.4f
+    else -> newestFirst.take(3).sorted()[1]
+}
+
+/** The same for the number of sets. Of two sessions the larger one counts. */
+internal fun usualSetCount(newestFirst: List<Int>): Int {
+    val recent = newestFirst.take(3).sorted()
+    return (if (recent.size < 3) recent.last() else recent[1]).coerceIn(2, 6)
+}
+
 class ProfileComputerUseCase @Inject constructor(
     private val workoutRepository: WorkoutRepository,
     private val profileRepository: TrainingProfileRepository
@@ -84,7 +101,7 @@ class ProfileComputerUseCase @Inject constructor(
             // Loading pattern from last 5 STRENGTH sessions
             val loadingPattern = detectLoadingPattern(strengthSessions.take(5))
 
-            // Working weight from last 3 STRENGTH sessions (recency-weighted)
+            // Working weight from last 3 STRENGTH sessions (see usualWeight)
             val workingWeight = computeWorkingWeight(strengthSessions.take(3))
 
             // Warmup weight and ramp steps
@@ -191,12 +208,7 @@ class ProfileComputerUseCase @Inject constructor(
                 ?.weight
         }
 
-        return when (weights.size) {
-            0 -> null
-            1 -> weights[0]
-            2 -> weights[0] * 0.6f + weights[1] * 0.4f
-            else -> weights[0] * 0.5f + weights[1] * 0.3f + weights[2] * 0.2f
-        }
+        return usualWeight(weights)
     }
 
     private fun computeWarmupInfo(sessions: List<ExerciseSession>): Pair<Float?, Int> {
@@ -246,7 +258,7 @@ class ProfileComputerUseCase @Inject constructor(
             }
         }
 
-        val prefSets = workingSetCounts.average().toInt().coerceIn(2, 6)
+        val prefSets = usualSetCount(workingSetCounts)
         val prefMin = if (repRanges.isNotEmpty()) {
             repRanges.min().coerceIn(1, 20)
         } else 8

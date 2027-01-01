@@ -129,7 +129,7 @@ fun isLoadedLift(equipment: String): Boolean = LOADED.any { equipment.contains(i
 
 /**
  * The weight a set is prefilled with. Text that names a planned weight uses it too, so both agree.
- * Profile weights are averages like 153.7, so they go to a loadable 5 lb step, or to a whole pound
+ * Profile weights can be averages like 153.7, so they go to a loadable 5 lb step, or to a whole pound
  * under 20 lb, where 5 lb is too coarse. Kettlebells come in odd sizes such as 53 and 44, so those
  * only lose their fraction. A real weight never becomes 0.
  */

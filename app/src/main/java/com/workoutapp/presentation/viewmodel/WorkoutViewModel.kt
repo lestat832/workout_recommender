@@ -7,14 +7,15 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.workoutapp.domain.model.*
 import com.workoutapp.domain.model.Set as WorkoutSet
-import com.workoutapp.domain.repository.ExerciseRepository
 import com.workoutapp.domain.repository.GymRepository
 import com.workoutapp.domain.repository.WorkoutRepository
 import android.util.Log
 import com.workoutapp.domain.usecase.BlockPeriodization
 import com.workoutapp.domain.usecase.DeleteWorkoutUseCase
 import com.workoutapp.domain.usecase.FatigueAwareness
+import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.GenerateWorkoutUseCase
+import com.workoutapp.domain.usecase.LiftSlot
 import com.workoutapp.domain.usecase.ProfileComputerUseCase
 import com.workoutapp.domain.usecase.RestTimer
 import com.workoutapp.domain.usecase.SetFlow
@@ -46,7 +47,6 @@ class WorkoutViewModel @Inject constructor(
     application: Application,
     savedStateHandle: SavedStateHandle,
     private val workoutRepository: WorkoutRepository,
-    private val exerciseRepository: ExerciseRepository,
     private val generateWorkoutUseCase: GenerateWorkoutUseCase,
     private val profileComputerUseCase: ProfileComputerUseCase,
     private val profileRepository: TrainingProfileRepository,
@@ -57,13 +57,6 @@ class WorkoutViewModel @Inject constructor(
 ) : AndroidViewModel(application) {
 
     private val gymId: Long? = savedStateHandle["gymId"]
-
-    // Optional skip-button override. Null for the normal flow; populated when
-    // the user taps "Skip" on the NextWorkoutCard and nav passes ?type=PUSH/PULL.
-    private val typeOverride: WorkoutType? =
-        savedStateHandle.get<String>("type")
-            ?.takeIf { it.isNotBlank() }
-            ?.let { runCatching { WorkoutType.valueOf(it) }.getOrNull() }
 
     private val _uiState = MutableStateFlow(WorkoutUiState())
     val uiState: StateFlow<WorkoutUiState> = _uiState.asStateFlow()
@@ -137,25 +130,22 @@ class WorkoutViewModel @Inject constructor(
                 }
 
                 storedWorkoutId = null
-                val generated = generateWorkoutUseCase(gymId, typeOverride)
+                val generated = generateWorkoutUseCase(gymId)
                 blockState = generated.blockState
-                if (generated.exercises.isEmpty()) {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = "No exercises available. Please select more exercises."
-                    )
+                if (!FullBody.isComplete(generated.exercises) || !FullBody.hasCore(generated.exercises)) {
+                    _uiState.value = _uiState.value.copy(isLoading = false, error = INCOMPLETE_MESSAGE)
                     return@launch
                 }
 
                 val workoutId = UUID.randomUUID().toString()
-                val workoutType = generated.type
 
                 val calendar = Calendar.getInstance().apply { time = effectiveNow() }
 
                 val workout = Workout(
                     id = workoutId,
                     date = calendar.time,
-                    type = workoutType,
+                    // Nothing reads this for strength any more: titles come from the exercises. The column can't be empty.
+                    type = WorkoutType.PULL,
                     status = WorkoutStatus.IN_PROGRESS,
                     gymId = gymId,
                     exercises = generated.exercises.map { exercise ->
@@ -241,7 +231,7 @@ class WorkoutViewModel @Inject constructor(
             blockStartDate = start,
             blockNumber = number,
             lastWorkoutDate = workoutRepository.getLastCompletedWorkoutByGym(id)?.date,
-            plateauedExerciseCount = profiles.count { it.plateauFlag },
+            plateauedExerciseCount = profiles.count { it.plateauFlag && it.exerciseId !in FullBody.CORE_IDS },
             now = workout.date
         )
     }
@@ -359,28 +349,9 @@ class WorkoutViewModel @Inject constructor(
         viewModelScope.launch {
             val workout = currentWorkout ?: return@launch
             val currentExercise = _uiState.value.exercises.find { it.id == exerciseId } ?: return@launch
-            val currentMuscleGroups = currentExercise.exercise.muscleGroups
-
-            // Category pool: push/pull taxonomy (parity with GenerateWorkoutUseCase).
-            // Prevents cross-side leaks regardless of muscle-group tagging.
-            val categories = when (workout.type) {
-                WorkoutType.PUSH -> listOf(ExerciseCategory.STRENGTH_PUSH)
-                WorkoutType.PULL -> listOf(ExerciseCategory.STRENGTH_PULL, ExerciseCategory.STRENGTH_LEGS)
-            }
-            val categoryPool = exerciseRepository.getUserActiveExercisesByCategories(categories)
-
-            // Equipment filter: only exercises performable at the current gym.
             val gym = workout.gymId?.let { gymRepository.getGymById(it) } ?: gymRepository.getDefaultGym()
-            val equipmentCompatible = categoryPool.filter { exercise ->
-                gym?.let { g -> EquipmentType.canPerformExercise(exercise.equipment, g.equipmentList) } ?: true
-            }
-
-            // Similarity: share >=1 muscle group with swapped exercise, and not already in workout.
             val currentExerciseIds = _uiState.value.exercises.map { it.exercise.id }
-            val similar = equipmentCompatible.filter { exercise ->
-                exercise.id !in currentExerciseIds &&
-                    exercise.muscleGroups.any { it in currentMuscleGroups }
-            }
+            val similar = FullBody.swapOptions(currentExercise.exercise, generateWorkoutUseCase.pool(gym)).filter { it.id !in currentExerciseIds }
 
             // Softened cooldown: prefer non-recent, fall back to full similar pool when
             // too few candidates. Keeps variety without forcing a hard 7-day wall.
@@ -423,10 +394,10 @@ class WorkoutViewModel @Inject constructor(
     }
     
     /**
-     * Regenerate all exercises in the current workout. Reuses GenerateWorkoutUseCase
-     * so every constraint (push/pull side, equipment, category, cooldown) matches
-     * what the initial generator would produce. Keeps the same workout id/type/date
-     * so in-progress restore, history, and block-periodization state are unaffected.
+     * Replaces the press, the pull and the leg exercise, and anything added by hand, with new main
+     * lifts. The core rows stay as they are. Reuses GenerateWorkoutUseCase, so the new ones are picked
+     * the way a new workout picks them. Keeps the same workout id/type/date so in-progress restore,
+     * history, and block-periodization state are unaffected.
      * Building it takes a moment, and what the user finishes in that time wins over the shuffle.
      */
     fun shuffleAllExercises() {
@@ -434,7 +405,7 @@ class WorkoutViewModel @Inject constructor(
         viewModelScope.launch {
             val workout = currentWorkout ?: return@launch
             val generated = try {
-                generateWorkoutUseCase(gymId = workout.gymId, typeOverride = workout.type)
+                generateWorkoutUseCase(gymId = workout.gymId, avoid = confirmed.map { it.exercise.id }.toSet())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -442,9 +413,12 @@ class WorkoutViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(message = SHUFFLE_FAILED_MESSAGE)
                 return@launch
             }
-            if (generated.exercises.isEmpty()) return@launch
+            if (!FullBody.isComplete(generated.exercises)) {
+                _uiState.value = _uiState.value.copy(message = SHUFFLE_FAILED_MESSAGE)
+                return@launch
+            }
 
-            val newWorkoutExercises = generated.exercises.map { exercise ->
+            val newWorkoutExercises = generated.exercises.filter { FullBody.slotOf(it) != LiftSlot.CORE }.map { exercise ->
                 WorkoutExercise(
                     id = UUID.randomUUID().toString(),
                     workoutId = workout.id,
@@ -458,16 +432,10 @@ class WorkoutViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(message = SHUFFLE_CANCELLED_MESSAGE)
                 return@launch
             }
-            currentWorkout = workout.copy(exercises = exercises)
-            _uiState.value = _uiState.value.copy(
-                exercises = exercises,
-                prescriptions = prescriptions,
-                activeExerciseId = null,
-                rest = null,
-                edited = false,
-                restored = false,
-                fixing = null
-            )
+            // Nothing suspends from the check above to here, so the core rows are the ones on screen.
+            val shuffled = _uiState.value.shuffledWith(exercises, prescriptions)
+            _uiState.value = shuffled
+            currentWorkout = workout.copy(exercises = shuffled.exercises)
             autosaveProgress()
         }
     }
@@ -936,8 +904,24 @@ fun labelsFor(stored: List<WorkoutExercise>, plans: Map<String, WorkoutPrescript
     return plans.mapValues { (id, plan) -> if ((rows[id] ?: 0) < plan.sets.size) plan.copy(sets = emptyList()) else plan }
 }
 
+/**
+ * New main lifts, and the core rows as they are now, with their sets and plans. Core that was removed
+ * stays removed. While a core row is kept, so is the reason for Back to ask.
+ */
+fun WorkoutUiState.shuffledWith(fresh: List<WorkoutExercise>, plans: Map<String, WorkoutPrescription>): WorkoutUiState {
+    val kept = exercises.filter { FullBody.slotOf(it.exercise) == LiftSlot.CORE }
+    return copy(
+        exercises = fresh.filter { FullBody.slotOf(it.exercise) != LiftSlot.CORE } + kept,
+        prescriptions = plans + prescriptions.filterKeys { id -> kept.any { it.id == id } },
+        activeExerciseId = null, rest = null, fixing = null,
+        edited = edited && kept.isNotEmpty(), restored = restored && kept.isNotEmpty()
+    )
+}
+
 private val emptyRow = listOf(WorkoutSet(reps = 0, weight = 0f))
 
+private const val INCOMPLETE_MESSAGE =
+    "Couldn't find a push, a pull and a leg exercise for this gym. If the app was just installed, wait a minute and try again."
 private const val SAVE_FAILED_MESSAGE = "Couldn't save your workout. Try again."
 private const val SHUFFLE_CANCELLED_MESSAGE = "Shuffle cancelled because the workout changed."
 private const val SHUFFLE_FAILED_MESSAGE = "Couldn't shuffle the workout. Try again."

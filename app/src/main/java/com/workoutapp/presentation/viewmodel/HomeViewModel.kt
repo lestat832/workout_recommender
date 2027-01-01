@@ -210,7 +210,6 @@ class HomeViewModel @Inject constructor(
         // Strength gym — clear any stale format from a prior CONDITIONING gym.
         _nextWorkoutFormat.value = null
         previewJob = viewModelScope.launch {
-            orNull("Next type") { generateWorkoutUseCase.predictNextType(gymId) }?.let { _nextWorkoutType.value = it }
             // Null state = no completed workouts yet; show synthetic Week 1 without persisting
             val persisted = blockStateRepository.getState(gymId)
             previewedBlock = persisted

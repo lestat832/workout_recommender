@@ -8,6 +8,11 @@ import com.workoutapp.domain.model.ExerciseCategory
 import com.workoutapp.domain.model.ExerciseCategory.*
 import com.workoutapp.domain.model.MuscleGroup
 import com.workoutapp.domain.model.MuscleGroup.*
+import com.workoutapp.domain.model.Set as WorkoutSet
+import com.workoutapp.domain.model.Workout
+import com.workoutapp.domain.model.WorkoutExercise
+import com.workoutapp.domain.model.WorkoutFormat
+import com.workoutapp.domain.model.WorkoutStatus
 import com.workoutapp.domain.model.WorkoutType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -157,5 +162,23 @@ class FullBodyTest {
         assertEquals(emptyList<Exercise>(), plan.newExercises)
         assertEquals(FullBody.SIT_UPS, plan.fresh.single().exercises.single().exercise.id)
         assertEquals(LiftSlot.CORE, FullBody.slotOf(sitUp))
+    }
+
+    private fun workout(vararg rows: Pair<Exercise, Boolean>) = Workout(
+        "w", now, WorkoutType.PULL, WorkoutStatus.COMPLETED, 1L, WorkoutFormat.STRENGTH,
+        exercises = rows.mapIndexed { i, (exercise, finished) -> WorkoutExercise("$i", "w", exercise, listOf(WorkoutSet(8, 100f, finished))) }
+    )
+
+    @Test fun `an exercise without a finished set was not done`() {
+        assertEquals(listOf(squat), FullBody.done(workout(squat to true, row to false)))
+        assertEquals("nothing marked: all of it", listOf(squat, row), FullBody.done(workout(squat to false, row to false)))
+    }
+
+    @Test fun `the ratio comes from what was trained and not from the stored type`() {
+        val press = workout(bench to true)
+        val all = workout(bench to true, row to true, squat to true)
+        assertEquals(1f, FullBody.pushPullRatio(listOf(all, all)))
+        assertEquals(2f, FullBody.pushPullRatio(listOf(all, press)))
+        assertEquals(1f, FullBody.pushPullRatio(emptyList()))
     }
 }

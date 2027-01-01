@@ -6,15 +6,15 @@ import com.workoutapp.domain.model.MuscleGroup
 import com.workoutapp.domain.model.WorkoutType
 
 /**
- * Curated leg-movement catalog for LMU Gym strength workouts. When the
- * strength generator picks a LEGS exercise, it restricts the pool to ids
- * in [allowedIds] (with a soft fallback to the full CDN pool if none are
- * equipment-compatible).
+ * Curated leg-movement catalog for LMU Gym. Its rows are seeded, and the
+ * ids in [allowedIds] switched on, when the app is first set up. It does not
+ * restrict the strength generator: FullBody holds the leg exercises that
+ * one picks from.
  *
  * Two ids are reused from [HomeGymMovementCatalog] — goblet squat and the
  * pair DB squat — because they describe the same movements the user listed
  * as "goblet squat" and "dumbbell squat" for LMU. Those rows are already
- * seeded by [HomeGymCatalogSeeder]; this catalog just whitelists them.
+ * seeded by [HomeGymCatalogSeeder]; this catalog just switches them on.
  *
  * The remaining 9 movements are seeded by [buildNewExercises] via
  * InitializeExercisesUseCase on first launch.

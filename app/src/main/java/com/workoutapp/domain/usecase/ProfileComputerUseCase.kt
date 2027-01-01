@@ -8,7 +8,6 @@ import com.workoutapp.domain.model.MuscleGroupProfile
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.model.WorkoutStatus
-import com.workoutapp.domain.model.WorkoutType
 import com.workoutapp.domain.repository.TrainingProfileRepository
 import com.workoutapp.domain.repository.WorkoutRepository
 import java.util.Calendar
@@ -437,9 +436,7 @@ class ProfileComputerUseCase @Inject constructor(
 
         // Push/pull ratio: STRENGTH only, last 8 weeks
         val recentStrength = strengthWorkouts.filter { it.date.time >= eightWeeksAgo }
-        val pushCount = recentStrength.count { it.type == WorkoutType.PUSH }
-        val pullCount = recentStrength.count { it.type == WorkoutType.PULL }
-        val ratio = if (pullCount > 0) pushCount.toFloat() / pullCount else 1f
+        val ratio = FullBody.pushPullRatio(recentStrength)
 
         // Avg exercises per session (STRENGTH only)
         val avgExPerSession = if (strengthWorkouts.isNotEmpty()) {

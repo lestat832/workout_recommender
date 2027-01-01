@@ -5,6 +5,7 @@ import com.workoutapp.domain.model.EquipmentType
 import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.ExerciseCategory
 import com.workoutapp.domain.model.MuscleGroup
+import com.workoutapp.domain.model.Workout
 import java.util.Date
 import kotlin.random.Random
 
@@ -137,5 +138,19 @@ object FullBody {
             slots.isNotEmpty() -> "Core"
             else -> "Strength"
         }
+    }
+
+    /**
+     * Older builds also stored exercises nobody did. When no set is marked at all, a name still has to come from
+     * somewhere, so everything counts. The "last done" dates have no such exception.
+     */
+    fun done(workout: Workout): List<Exercise> =
+        workout.exercises.filter { row -> row.sets.any { it.completed } }.ifEmpty { workout.exercises }.map { it.exercise }
+
+    /** Workouts with a press for each one with a pull or legs. Only builds from before full body workouts read it. */
+    fun pushPullRatio(workouts: List<Workout>): Float {
+        val slots = workouts.map { done(it).map(::slotOf) }
+        val pull = slots.count { LiftSlot.PULL in it || LiftSlot.LEGS in it }
+        return if (pull == 0) 1f else slots.count { LiftSlot.PUSH in it }.toFloat() / pull
     }
 }

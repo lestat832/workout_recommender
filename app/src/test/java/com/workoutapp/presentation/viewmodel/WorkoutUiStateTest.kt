@@ -2,6 +2,7 @@ package com.workoutapp.presentation.viewmodel
 
 import com.workoutapp.domain.model.*
 import com.workoutapp.domain.model.Set as WorkoutSet
+import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.RestTimer
 import org.junit.Assert.*
 import org.junit.Test
@@ -152,5 +153,24 @@ class WorkoutUiStateTest {
         assertEquals(SetType.WARMUP, state.typeOf("same", 0))
         assertEquals(SetType.WARMUP, state.typeOf("more", 0))
         assertEquals(SetType.WORKING, state.typeOf("more", 2))
+    }
+
+    private fun core(vararg completed: Boolean) = ex("core", *completed).let { it.copy(exercise = it.exercise.copy(id = FullBody.BACK_RAISES)) }
+    private val fresh = listOf(ex("new press", false), ex("new pull", false), ex("new legs", false),
+        ex("generated core", false).let { it.copy(exercise = it.exercise.copy(id = FullBody.SIT_UPS)) })
+
+    @Test fun `shuffle all keeps the core rows as they are now`() {
+        val before = WorkoutUiState(exercises = listOf(ex("old press", false), core(false, false)))
+        // Typed while the new exercises were being picked.
+        val typed = before.type("core", 0, 20, 0f)
+        val shuffled = typed.shuffledWith(fresh, emptyMap())
+        assertEquals(fresh.take(3) + typed.exercises[1], shuffled.exercises)
+        assertTrue("Back must still ask", shuffled.hasLoggedSets)
+    }
+
+    @Test fun `core that was removed stays removed, and then nothing is left to lose`() {
+        val shuffled = WorkoutUiState(exercises = listOf(ex("old press", false)), edited = true).shuffledWith(fresh, emptyMap())
+        assertEquals(fresh.take(3), shuffled.exercises)
+        assertFalse(shuffled.hasLoggedSets)
     }
 }

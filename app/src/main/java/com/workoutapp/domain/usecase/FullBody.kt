@@ -1,5 +1,6 @@
 package com.workoutapp.domain.usecase
 
+import com.workoutapp.data.utils.ExerciseMapper
 import com.workoutapp.domain.model.EquipmentType
 import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.ExerciseCategory
@@ -39,6 +40,15 @@ object FullBody {
 
     // The gym's equipment list has no "Bodyweight", which keeps push-up variants out of gym workouts.
     private val NEEDS_NO_ENTRY = CORE_IDS + DIPS + PULL_UPS
+
+    /** The same exercise a Hevy import would create, for phones that never had one. */
+    fun sitUp(): Exercise {
+        val mapping = ExerciseMapper.getMappingForExercise("Sit Up")
+        return Exercise(
+            id = SIT_UPS, name = "Sit Up", muscleGroups = mapping.muscleGroups, equipment = mapping.equipment, category = mapping.category,
+            exerciseCategory = ExerciseCategory.deriveFrom(mapping.muscleGroups, mapping.category, "Sit Up"), isUserCreated = true
+        )
+    }
 
     fun canDo(exercise: Exercise, equipment: List<String>?): Boolean =
         equipment == null || exercise.id in NEEDS_NO_ENTRY || EquipmentType.canPerformExercise(exercise.equipment, equipment)

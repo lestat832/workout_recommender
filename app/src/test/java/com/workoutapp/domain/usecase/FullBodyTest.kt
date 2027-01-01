@@ -1,5 +1,8 @@
 package com.workoutapp.domain.usecase
 
+import com.workoutapp.data.utils.HevyExerciseData
+import com.workoutapp.data.utils.HevySetData
+import com.workoutapp.data.utils.HevyWorkoutData
 import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.ExerciseCategory
 import com.workoutapp.domain.model.ExerciseCategory.*
@@ -143,5 +146,16 @@ class FullBodyTest {
         assertEquals("Core", FullBody.title(listOf(sitUps, backRaises)))
         assertEquals("Strength", FullBody.title(emptyList()))
         assertNull(FullBody.slotOf(ex("run", CARDIO_CONDITIONING, LEGS)))
+    }
+
+    @Test fun `the sit up this app creates is the one a Hevy import adds to`() {
+        val sitUp = FullBody.sitUp()
+        val hevy = HevyWorkoutData("Test", now, now, 25, listOf(
+            HevyExerciseData("Sit Up", listOf(HevySetData(0, "normal", 0f, 25, null, null, null)))
+        ))
+        val plan = HevyImportPlanner.plan(listOf(hevy), emptyList(), listOf(sitUp), 1L)
+        assertEquals(emptyList<Exercise>(), plan.newExercises)
+        assertEquals(FullBody.SIT_UPS, plan.fresh.single().exercises.single().exercise.id)
+        assertEquals(LiftSlot.CORE, FullBody.slotOf(sitUp))
     }
 }

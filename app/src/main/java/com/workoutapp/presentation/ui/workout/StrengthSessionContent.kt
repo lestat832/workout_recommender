@@ -227,7 +227,8 @@ private fun CurrentSet(
     state: WorkoutUiState, exercise: WorkoutExercise, index: Int, set: WorkoutSet, actions: SessionActions, targets: ScrollTargets
 ) {
     val focus = LocalFocusManager.current
-    // Logging 0 lb on a loaded lift would teach the app that it is a bodyweight move.
+    // 0 lb on a loaded lift is usually a weight nobody entered, and would teach the app that it is
+    // a bodyweight move. So it takes a button of its own.
     val equipment = exercise.exercise.equipment
     val needsWeight = set.weight == 0f && isLoadedLift(equipment)
     val ready = if (set.completed) state.canSaveFix else set.reps > 0 && !needsWeight
@@ -257,7 +258,10 @@ private fun CurrentSet(
                 Modifier.fillMaxWidth(), enabled = ready
             )
         }
-        if (needsWeight && !ready) Text("Enter the weight you used", color = TextMuted, style = MaterialTheme.typography.bodySmall)
+        if (needsWeight && !ready) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Enter the weight you used", Modifier.weight(1f), color = TextMuted, style = MaterialTheme.typography.bodySmall)
+            if (!set.completed && set.reps > 0) QuietButton("No weight used", { focus.clearFocus(); actions.finish(exercise.id, index) })
+        }
     }
 }
 

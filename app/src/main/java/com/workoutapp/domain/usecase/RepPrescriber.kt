@@ -285,6 +285,13 @@ object RepPrescriber {
         return adjusted.format(classification.unilateral)
     }
 
+    /** A [prescribe] result without the "×", for where it stands alone or is read out: "10-15 reps". */
+    fun inWords(target: String): String {
+        val amount = target.removePrefix("× ")
+        if (amount == target || ' ' in amount) return amount
+        return if ('/' in amount) amount.replace("/", " reps/") else "$amount reps"
+    }
+
     // ── internals ───────────────────────────────────────────────────────
 
     private data class Range(val min: Int, val max: Int, val unit: Unit) {

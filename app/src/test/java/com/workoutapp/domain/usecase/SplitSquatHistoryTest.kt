@@ -91,7 +91,7 @@ class SplitSquatHistoryTest {
         val hevyCopy = saved("hevy", at(6, 1)).let { it.copy(exercises = listOf(bench) + it.exercises) }
         val logged = saved("logged", at(5, 10))
         assertEquals(listOf("hevy"), SplitSquatHistory.rowsToMove(listOf(bundled), listOf(logged, hevyCopy)))
-        // Without a full match the squat row alone decides, as before.
-        assertEquals(listOf("logged"), SplitSquatHistory.rowsToMove(listOf(bundled), listOf(logged)))
+        // The Hevy copy may have been deleted. Equal squats alone don't make a logged workout that copy.
+        assertEquals(emptyList<String>(), SplitSquatHistory.rowsToMove(listOf(bundled), listOf(logged)))
     }
 }

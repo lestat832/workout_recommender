@@ -36,6 +36,13 @@ class NumberEntryTest {
         assertEntry("52,5", 52.5f, enter(155f, "52,5", "52,5."))
     }
 
+    @Test fun `a weight may start with its dot or comma`() {
+        assertEntry(".5", 0.5f, enter(155f, ".", ".5"))
+        assertEntry(",5", 0.5f, enter(155f, ",", ",5"))
+        assertEntry(".", 155f, enter(155f, "."))
+        assertEntry("", 8f, enter(8f, ".", decimals = false))
+    }
+
     @Test fun `reps are whole numbers`() {
         assertEntry("8", 8f, enter(10f, "8", "8.", decimals = false))
         assertEntry("8", 8f, enter(10f, "8", "8,", decimals = false))

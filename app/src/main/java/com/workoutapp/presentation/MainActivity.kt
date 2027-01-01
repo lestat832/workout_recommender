@@ -131,7 +131,8 @@ fun WorkoutNavigation(
                             "workout/$gymId$q"
                         }
                     }
-                    navController.navigate(route)
+                    // A double tap must not open two workouts, which would delete each other's draft.
+                    navController.navigate(route) { launchSingleTop = true }
                 },
                 onNavigateToSettings = {
                     navController.navigate("settings")
@@ -180,16 +181,7 @@ fun WorkoutNavigation(
             )
         ) {
             ConditioningWorkoutScreen(
-                onWorkoutComplete = {
-                    navController.navigate("home") {
-                        popUpTo("conditioning_workout/{gymId}?format={format}") { inclusive = true }
-                    }
-                },
-                onNavigateBack = {
-                    navController.navigate("home") {
-                        popUpTo("conditioning_workout/{gymId}?format={format}") { inclusive = true }
-                    }
-                }
+                onWorkoutComplete = { navController.popBackStack("home", inclusive = false) }
             )
         }
         

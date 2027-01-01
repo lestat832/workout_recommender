@@ -111,7 +111,7 @@ class WorkoutViewModel @Inject constructor(
                     workoutStartTime = existingWorkout.date.time
                     // The stored sets matter more than the plan around them, so they are shown without it.
                     val prescriptions = try {
-                        blockState = currentBlockState(existingWorkout.exercises)
+                        blockState = blockStateOf(existingWorkout)
                         buildPrescriptions(existingWorkout.exercises)
                     } catch (e: CancellationException) {
                         throw e
@@ -128,7 +128,7 @@ class WorkoutViewModel @Inject constructor(
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         exercises = restored,
-                        prescriptions = prescriptions,
+                        prescriptions = labelsFor(restored, prescriptions),
                         fatigueWarning = fatigueWarning,
                         restored = true
                     )
@@ -229,18 +229,20 @@ class WorkoutViewModel @Inject constructor(
     }
 
     /**
-     * The training block for a restored workout, worked out as GenerateWorkoutUseCase does for a
-     * new one (real clock included). Without it a resumed deload would read as week 1.
+     * The training block for a restored workout, worked out as GenerateWorkoutUseCase did on the day
+     * it was made: its stored weights belong to that week, and it goes to history under that day.
+     * With today's date, an old one would end an absence that the next workout still sees.
      */
-    private suspend fun currentBlockState(exercises: List<WorkoutExercise>): BlockPeriodization.State? {
+    private suspend fun blockStateOf(workout: Workout): BlockPeriodization.State? {
         val id = gymId ?: return null
-        val (start, number) = blockStateRepository.getState(id) ?: (Date() to 1)
-        val profiles = profileRepository.getExerciseProfiles(exercises.map { it.exercise.id })
+        val (start, number) = blockStateRepository.getState(id) ?: (workout.date to 1)
+        val profiles = profileRepository.getExerciseProfiles(workout.exercises.map { it.exercise.id })
         return BlockPeriodization.computeState(
             blockStartDate = start,
             blockNumber = number,
             lastWorkoutDate = workoutRepository.getLastCompletedWorkoutByGym(id)?.date,
-            plateauedExerciseCount = profiles.count { it.plateauFlag }
+            plateauedExerciseCount = profiles.count { it.plateauFlag },
+            now = workout.date
         )
     }
 
@@ -391,7 +393,9 @@ class WorkoutViewModel @Inject constructor(
             // full pool when memory would empty it — better to repeat than return nothing.
             val memory = shuffleMemory.getOrPut(exerciseId) { ArrayDeque() }
             val poolAfterMemory = poolBeforeMemory.filterNot { it.id in memory }
-            val pool = if (poolAfterMemory.isNotEmpty()) poolAfterMemory else poolBeforeMemory
+            // Another swap may have picked one of these while the candidates were loading.
+            val taken = getCurrentExerciseIds()
+            val pool = poolAfterMemory.ifEmpty { poolBeforeMemory }.filter { it.id !in taken }
 
             if (com.workoutapp.BuildConfig.DEBUG) {
                 android.util.Log.d("FortisLupus",
@@ -429,7 +433,15 @@ class WorkoutViewModel @Inject constructor(
         val confirmed = _uiState.value.exercises
         viewModelScope.launch {
             val workout = currentWorkout ?: return@launch
-            val generated = generateWorkoutUseCase(gymId = workout.gymId, typeOverride = workout.type)
+            val generated = try {
+                generateWorkoutUseCase(gymId = workout.gymId, typeOverride = workout.type)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("FortisLupus", "Could not shuffle the workout", e)
+                _uiState.value = _uiState.value.copy(message = SHUFFLE_FAILED_MESSAGE)
+                return@launch
+            }
             if (generated.exercises.isEmpty()) return@launch
 
             val newWorkoutExercises = generated.exercises.map { exercise ->
@@ -915,10 +927,20 @@ data class WorkoutUiState(
         prescriptions[exerciseId]?.sets?.getOrNull(index)?.setType ?: SetType.WORKING
 }
 
+/**
+ * The plans for a workout from storage. Removing a set also removes its label, but only the sets are
+ * stored. With fewer sets than planned nobody knows which labels are left, so all count as working sets.
+ */
+fun labelsFor(stored: List<WorkoutExercise>, plans: Map<String, WorkoutPrescription>): Map<String, WorkoutPrescription> {
+    val rows = stored.associate { it.id to it.sets.size }
+    return plans.mapValues { (id, plan) -> if ((rows[id] ?: 0) < plan.sets.size) plan.copy(sets = emptyList()) else plan }
+}
+
 private val emptyRow = listOf(WorkoutSet(reps = 0, weight = 0f))
 
 private const val SAVE_FAILED_MESSAGE = "Couldn't save your workout. Try again."
 private const val SHUFFLE_CANCELLED_MESSAGE = "Shuffle cancelled because the workout changed."
+private const val SHUFFLE_FAILED_MESSAGE = "Couldn't shuffle the workout. Try again."
 private const val DISCARD_FAILED_MESSAGE = "Couldn't discard your workout. Try again."
 
 // Number of most-recent completed workouts to scan when building the

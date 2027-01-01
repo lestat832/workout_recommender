@@ -19,9 +19,9 @@ object SplitSquatHistory {
 
     /**
      * Ids of the workout_exercises rows to move. Each bundled session has one stored copy: the closest
-     * one with the same sets in the whole workout, or in the split squat alone when no workout matches
-     * completely. A copy that already moved still counts, so running this again can't pick another
-     * session in its place. Other sessions logged in the app stay.
+     * one with the same sets in the whole workout. Nothing moves when that copy is gone. One that
+     * already moved still counts, so running this again can't pick another session in its place.
+     * Other sessions logged in the app stay.
      */
     fun rowsToMove(bundled: List<HevyWorkoutData>, stored: List<Workout>): List<String> {
         val candidates = stored.filter { it.format == WorkoutFormat.STRENGTH }.flatMap { workout ->
@@ -34,8 +34,7 @@ object SplitSquatHistory {
             val wholeWorkout = rows.map { it.second }.counted()
             fun distance(candidate: Candidate) = abs(candidate.date - workout.startTime.time)
             rows.filter { (row, _) -> row.name.isSplitSquat() }.mapNotNull { (_, sets) ->
-                val sameSquats = candidates.filter { it.sets == sets && distance(it) <= WINDOW_MS }
-                sameSquats.filter { it.wholeWorkout == wholeWorkout }.ifEmpty { sameSquats }
+                candidates.filter { it.sets == sets && it.wholeWorkout == wholeWorkout && distance(it) <= WINDOW_MS }
                     .minWithOrNull(compareBy({ distance(it) }, { !it.moved }))
                     ?.takeIf { !it.moved }?.rowId
             }

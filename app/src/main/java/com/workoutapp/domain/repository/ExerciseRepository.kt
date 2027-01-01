@@ -9,7 +9,6 @@ interface ExerciseRepository {
     suspend fun countExercises(): Int
     suspend fun getExerciseById(id: String): Exercise?
     suspend fun getExercisesByType(workoutType: WorkoutType): List<Exercise>
-    suspend fun getUserActiveExercisesByType(workoutType: WorkoutType): List<Exercise>
     suspend fun setUserExercises(exerciseIds: List<String>)
     suspend fun updateUserExerciseStatus(exerciseId: String, isActive: Boolean)
     fun getActiveUserExercises(): Flow<List<String>>

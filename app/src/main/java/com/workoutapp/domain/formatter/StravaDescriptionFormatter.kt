@@ -54,8 +54,9 @@ object StravaDescriptionFormatter {
             appendLine(formatHeader(workout))
             appendLine()
 
-            // Group exercises by muscle groups
-            val exercisesByMuscle = groupExercisesByMuscleGroup(workout.exercises)
+            // Group what was done by muscle groups
+            val rows = FullBody.doneRows(workout)
+            val exercisesByMuscle = groupExercisesByMuscleGroup(rows)
 
             // Format each muscle group section
             exercisesByMuscle.forEach { (muscleGroup, exercises) ->
@@ -67,7 +68,7 @@ object StravaDescriptionFormatter {
             }
 
             // Total volume
-            val totalVolume = calculateTotalVolume(workout.exercises)
+            val totalVolume = calculateTotalVolume(rows)
             appendLine("Total Volume: ${formatVolume(totalVolume)}")
 
             // Duration (if available)
@@ -149,17 +150,17 @@ object StravaDescriptionFormatter {
             // All sets are the same: 3×10 @ 135 lbs
             val (reps, weight) = setGroups.keys.first()
             val setCount = completedSets.size
-            "• ${exercise.name}: ${setCount}×${reps} @ ${formatLoad(weight)} lbs"
+            "• ${exercise.name}: ${setCount}×${withLoad(reps, weight)}"
         } else {
             // Sets vary: show each set
             val setsString = completedSets
-                .mapIndexed { index, set ->
-                    "${set.reps} @ ${formatLoad(set.weight)} lbs"
-                }
-                .joinToString(", ")
+                .joinToString(", ") { withLoad(it.reps, it.weight) }
             "• ${exercise.name}: $setsString"
         }
     }
+
+    /** Without a weight only the reps, as for sit ups. */
+    private fun withLoad(reps: Int, weight: Float): String = if (weight > 0f) "$reps @ ${formatLoad(weight)} lbs" else "$reps"
 
     /**
      * Calculate total volume (sets × reps × weight) across all exercises

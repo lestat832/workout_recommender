@@ -1,6 +1,7 @@
 package com.workoutapp.domain.usecase
 
 import android.util.Log
+import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.ExerciseProfile
 import com.workoutapp.domain.model.LoadingPattern
 import com.workoutapp.domain.model.SetPrescription
@@ -40,6 +41,27 @@ private const val TAG = "FortisLupus"
  * Android/data-layer dependencies.
  */
 object StrengthSetPrescriber {
+
+    /**
+     * The plan for one exercise. Back raises and sit ups are the same every time. Everything else follows its
+     * profile, or its last sessions when the profile knows too little ([needsHistory]).
+     */
+    fun plan(
+        exercise: Exercise,
+        position: Int,
+        profile: ExerciseProfile?,
+        history: List<WorkoutExercise>,
+        weekInBlock: Int,
+        isDeloadWeek: Boolean
+    ): WorkoutPrescription = FullBody.corePlan(exercise.id)
+        ?: if (profile != null && !needsHistory(profile)) {
+            prescribeFromProfile(position, profile, exercise.equipment, weekInBlock, isDeloadWeek)
+        } else {
+            prescribe(position, history, exercise.equipment, profile?.progressionRateLbPerMonth, weekInBlock, isDeloadWeek)
+                .toWorkoutPrescription()
+        }
+
+    fun needsHistory(profile: ExerciseProfile?): Boolean = (profile?.strengthSessionCount ?: 0) < 2
 
     /**
      * Prescribe a set scheme + optional weight for [positionInWorkout] given
@@ -183,7 +205,7 @@ object StrengthSetPrescriber {
                 loadingPattern = LoadingPattern.FLAT,
                 bodyweightOnly = profile.bodyweightOnly
             )
-            return applyBlockProgressionToWorkoutPrescription(bodyweightBase, positionInWorkout, weekInBlock, isDeloadWeek)
+            return applyBlockProgressionToWorkoutPrescription(bodyweightBase, positionInWorkout, weekInBlock, isDeloadWeek, equipment)
         }
 
         val rationale: String
@@ -281,7 +303,7 @@ object StrengthSetPrescriber {
             rationale = rationale,
             loadingPattern = profile.loadingPattern
         )
-        return applyBlockProgressionToWorkoutPrescription(baseWorkout, positionInWorkout, weekInBlock, isDeloadWeek)
+        return applyBlockProgressionToWorkoutPrescription(baseWorkout, positionInWorkout, weekInBlock, isDeloadWeek, equipment)
     }
 
     /**
@@ -348,7 +370,8 @@ object StrengthSetPrescriber {
         base: WorkoutPrescription,
         positionInWorkout: Int,
         weekInBlock: Int,
-        isDeloadWeek: Boolean
+        isDeloadWeek: Boolean,
+        equipment: String
     ): WorkoutPrescription {
         if (positionInWorkout >= FullBody.MAIN_LIFTS) return base
 
@@ -379,7 +402,7 @@ object StrengthSetPrescriber {
                 sets = deloadSets,
                 rationale = when {
                     lessReps -> "Deload · fewer reps, $keepWorking working sets — recovery week"
-                    noWeight -> "Deload · $keepWorking working sets — recovery week"
+                    noWeight -> deloadNote(null, equipment, keepWorking)
                     else -> "Deload · 80% weight, $keepWorking working sets — recovery week"
                 }
             )

@@ -9,6 +9,7 @@ import com.workoutapp.domain.model.MuscleGroup
 import com.workoutapp.domain.model.SetPrescription
 import com.workoutapp.domain.model.SetType
 import com.workoutapp.domain.model.Workout
+import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutPrescription
 import java.util.Date
 import kotlin.random.Random
@@ -167,8 +168,10 @@ object FullBody {
      * Older builds also stored exercises nobody did. When no set is marked at all, a name still has to come from
      * somewhere, so everything counts. The "last done" dates have no such exception.
      */
-    fun done(workout: Workout): List<Exercise> =
-        workout.exercises.filter { row -> row.sets.any { it.completed } }.ifEmpty { workout.exercises }.map { it.exercise }
+    fun doneRows(workout: Workout): List<WorkoutExercise> =
+        workout.exercises.filter { row -> row.sets.any { it.completed } }.ifEmpty { workout.exercises }
+
+    fun done(workout: Workout): List<Exercise> = doneRows(workout).map { it.exercise }
 
     /** Workouts with a press for each one with a pull or legs. Only builds from before full body workouts read it. */
     fun pushPullRatio(workouts: List<Workout>): Float {

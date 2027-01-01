@@ -20,9 +20,6 @@ interface ExerciseDao {
     @Query("SELECT * FROM exercises WHERE category = :workoutType")
     suspend fun getExercisesByType(workoutType: WorkoutType): List<ExerciseEntity>
 
-    @Query("SELECT e.* FROM exercises e INNER JOIN user_exercises ue ON e.id = ue.exerciseId WHERE ue.isActive = 1 AND e.category = :workoutType")
-    suspend fun getUserActiveExercisesByType(workoutType: WorkoutType): List<ExerciseEntity>
-
     @Query("UPDATE exercises SET exerciseCategory = 'STRENGTH_PULL' WHERE category = 'PULL'")
     suspend fun backfillPullCategory()
 

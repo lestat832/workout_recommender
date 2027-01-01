@@ -22,7 +22,6 @@ import com.workoutapp.domain.usecase.SetFlow
 import com.workoutapp.domain.usecase.SetPrefiller
 import com.workoutapp.data.sync.StravaSyncManager
 import com.workoutapp.domain.usecase.StrengthSetPrescriber
-import com.workoutapp.domain.usecase.toWorkoutPrescription
 import java.util.concurrent.TimeUnit
 import com.workoutapp.domain.repository.TrainingProfileRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -496,12 +495,7 @@ class WorkoutViewModel @Inject constructor(
         emptyMap()
     }
 
-    /**
-     * For each exercise in the freshly generated workout, try the profile-aware
-     * prescriber first (per-set weights based on loading pattern). Falls back to
-     * the legacy history-based prescriber for exercises without a profile.
-     * Back raises and sit ups are the same every time.
-     */
+    /** Loads what [StrengthSetPrescriber.plan] needs and plans every exercise, by its place in this workout. */
     private suspend fun buildPrescriptions(
         exercises: List<WorkoutExercise>
     ): Map<String, WorkoutPrescription> {
@@ -513,7 +507,7 @@ class WorkoutViewModel @Inject constructor(
             .associateBy { it.exerciseId }
 
         // Fallback: load history for exercises without profiles
-        val needsHistory = exercises.filter { profiles[it.exercise.id]?.strengthSessionCount ?: 0 < 2 }
+        val needsHistory = exercises.filter { StrengthSetPrescriber.needsHistory(profiles[it.exercise.id]) }
         val fullCandidates = if (needsHistory.isNotEmpty()) {
             val completed = workoutRepository
                 .getWorkoutsByStatus(WorkoutStatus.COMPLETED)
@@ -526,37 +520,15 @@ class WorkoutViewModel @Inject constructor(
 
         val positions = FullBody.positions(exercises.map { it.exercise })
         return exercises.mapIndexed { index, workoutExercise ->
-            FullBody.corePlan(workoutExercise.exercise.id)?.let { return@mapIndexed workoutExercise.id to it }
-            val profile = profiles[workoutExercise.exercise.id]
-
-            val prescription = if (profile != null && profile.strengthSessionCount >= 2) {
-                // Profile-aware: per-set prescriptions with loading pattern
-                StrengthSetPrescriber.prescribeFromProfile(
-                    positionInWorkout = positions[index],
-                    profile = profile,
-                    equipment = workoutExercise.exercise.equipment,
-                    weekInBlock = blockState?.weekInBlock ?: 1,
-                    isDeloadWeek = blockState?.isDeloadWeek ?: false
-                )
-            } else {
-                // Fallback: legacy history-based
-                val targetId = workoutExercise.exercise.id
-                val history = fullCandidates
-                    .mapNotNull { w -> w.exercises.firstOrNull { it.exercise.id == targetId } }
-                    .take(2)
-                val legacy = StrengthSetPrescriber.prescribe(
-                    positionInWorkout = positions[index],
-                    history = history,
-                    equipment = workoutExercise.exercise.equipment,
-                    progressionRate = profiles[workoutExercise.exercise.id]?.progressionRateLbPerMonth,
-                    weekInBlock = blockState?.weekInBlock ?: 1,
-                    isDeloadWeek = blockState?.isDeloadWeek ?: false
-                )
-                // Wrap legacy prescription into WorkoutPrescription
-                legacy.toWorkoutPrescription()
-            }
-
-            workoutExercise.id to prescription
+            val exercise = workoutExercise.exercise
+            workoutExercise.id to StrengthSetPrescriber.plan(
+                exercise = exercise,
+                position = positions[index],
+                profile = profiles[exercise.id],
+                history = fullCandidates.mapNotNull { w -> w.exercises.firstOrNull { it.exercise.id == exercise.id } }.take(2),
+                weekInBlock = blockState?.weekInBlock ?: 1,
+                isDeloadWeek = blockState?.isDeloadWeek ?: false
+            )
         }.toMap()
     }
 

@@ -75,7 +75,60 @@ class StrengthSetPrescriberTest {
         assertEquals("a set less", List(3) { 8 to 10 }, reps(4, true))
         assertEquals("already at two sets, so fewer reps", List(2) { 6 to 8 }, reps(2, true))
         assertEquals(List(2) { 8 to 10 }, reps(2, false))
-        assertEquals("Deload · 3 working sets — recovery week", plan(4, true).rationale)
+        assertEquals("Deload · bodyweight, 3 sets — recovery week", plan(4, true).rationale)
         assertEquals("Deload · fewer reps, 2 working sets — recovery week", plan(2, true).rationale)
+    }
+
+    @Test fun `a recovery week asks for a light weight when none is known`() {
+        fun rationale(profile: ExerciseProfile, equipment: String) =
+            StrengthSetPrescriber.prescribeFromProfile(1, profile, equipment, isDeloadWeek = true).rationale
+        val unknown = ExerciseProfile("x", bodyweightOnly = true, preferredWorkingSets = 4, strengthSessionCount = 5)
+        assertEquals("Deload · light weight, 3 sets — recovery week", rationale(unknown, "Dumbbell"))
+        assertEquals("Deload · 3 sets — recovery week", rationale(unknown, "Resistance Band"))
+        assertEquals("Deload · 80% weight, 2 working sets — recovery week", rationale(profile(100f), "Dumbbell"))
+    }
+
+    private val press = lift("1", ExerciseCategory.STRENGTH_PUSH, MuscleGroup.CHEST)
+    private val row = lift("9", ExerciseCategory.STRENGTH_PULL, MuscleGroup.BACK)
+    private val squat = lift("20", ExerciseCategory.STRENGTH_LEGS, MuscleGroup.LEGS)
+    private val backRaises = lift(FullBody.BACK_RAISES, ExerciseCategory.STRENGTH_PULL, MuscleGroup.BACK)
+    private val sitUps = lift(FullBody.SIT_UPS, ExerciseCategory.CORE, MuscleGroup.CORE)
+    private fun lift(id: String, category: ExerciseCategory, muscle: MuscleGroup) =
+        Exercise(id, id, listOf(muscle), "Barbell", WorkoutType.PULL, category)
+
+    /** Sets, top reps and weight per exercise, all with the same profile: 4 sets of 8 to 10 at 100 lb. */
+    private fun plans(vararg exercises: Exercise, week: Int = 1, deload: Boolean = false, known: Boolean = true) =
+        FullBody.positions(exercises.toList()).mapIndexed { i, position ->
+            val profile = ExerciseProfile(
+                exercises[i].id, LoadingPattern.FLAT, currentWorkingWeight = 100f,
+                preferredWorkingSets = 4, preferredRepsMin = 8, preferredRepsMax = 10, strengthSessionCount = 5
+            )
+            val plan = StrengthSetPrescriber.plan(exercises[i], position, profile.takeIf { known }, emptyList(), week, deload)
+            Triple(plan.workingSets.size, plan.workingSets.last().targetRepsMax, plan.workingSets.last().recommendedWeight)
+        }
+
+    private val core = Triple(2, 25, null)
+
+    @Test fun `core is two sets of 25 in a recovery week too`() {
+        val light = Triple(3, 10, 80f)
+        assertEquals(listOf(light, light, light, core, core), plans(press, row, squat, backRaises, sitUps, deload = true))
+    }
+
+    @Test fun `the third lift gets the extra rep of week 2, core does not`() {
+        val more = Triple(4, 11, 100f)
+        assertEquals(listOf(more, more, more, core, core), plans(press, row, squat, backRaises, sitUps, week = 2))
+    }
+
+    @Test fun `without the press, pull and legs keep their plans`() {
+        for (known in listOf(true, false)) for (week in 1..2) for (deload in listOf(true, false)) assertEquals(
+            plans(press, row, squat, backRaises, sitUps, week = week, deload = deload, known = known).drop(1),
+            plans(row, squat, backRaises, sitUps, week = week, deload = deload, known = known)
+        )
+    }
+
+    @Test fun `an exercise the profile hardly knows follows its last sessions`() {
+        val once = ExerciseProfile("9", LoadingPattern.FLAT, currentWorkingWeight = 200f, strengthSessionCount = 1)
+        val plan = StrengthSetPrescriber.plan(row, 1, once, List(2) { session(100f, 8) }, 1, false)
+        assertEquals(listOf(100f, 100f, 100f, 100f), plan.sets.map { it.recommendedWeight })
     }
 }

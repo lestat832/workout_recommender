@@ -124,13 +124,6 @@ class FullBodyTest {
     @Test fun `a main lift is never swapped for an accessory`() =
         assertEquals(emptyList<Exercise>(), FullBody.swapOptions(dips, listOf(dips, pushdown)))
 
-    @Test fun `only main lifts can be stuck`() {
-        val windmill = ex("custom_kb_windmill", ExerciseCategory.CORE, MuscleGroup.CORE)
-        val workout = listOf(bench, row, squat, windmill, sitUps, curl)
-        assertEquals(1, FullBody.stuckLifts(workout, listOf(bench.id, windmill.id, sitUps.id, curl.id)))
-        assertEquals(2, FullBody.stuckLifts(workout, listOf(bench.id, squat.id)))
-    }
-
     @Test fun `what is available`() {
         val fly = ex("custom_trx_y_fly", STRENGTH_PULL, BACK, BICEP, name = "TRX Y Fly")
         val run = ex("run", CARDIO_CONDITIONING, LEGS)
@@ -146,6 +139,21 @@ class FullBodyTest {
         assertEquals(row, pick(avoid = listOf(pulldown.id), seed = seed)[1])
         assertEquals(pulldown, pick(listOf(pulldown), avoid = listOf(pulldown.id), seed = seed)[0])
     }
+
+    @Test fun `a stuck lift rests three weeks and then comes back`() {
+        fun rows(days: Long) = (0 until 200).count { pick(last = done + (pulldown.id to daysAgo(days)), plateaued = listOf(pulldown.id), seed = it)[1] == pulldown }
+        assertEquals(0, rows(20))
+        assertTrue(rows(21) > 50)
+    }
+
+    @Test fun `bench keeps its two weeks even when stuck`() {
+        fun benches(days: Long) = (0 until 200).count { pick(last = done + (bench.id to daysAgo(days)), plateaued = listOf(bench.id), seed = it)[0] == bench }
+        assertEquals(0, benches(13))
+        assertEquals(200, benches(14))
+    }
+
+    @Test fun `when every lift of a kind is resting, one of them still comes`() =
+        assertTrue(pick(from = listOf(bench, row, squat), plateaued = listOf(row.id))[1] == row)
 
     @Test fun `four bodyweight exercises need no equipment entry`() {
         val gym = listOf("Barbell", "Machine")

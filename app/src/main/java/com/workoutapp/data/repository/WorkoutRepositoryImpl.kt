@@ -7,6 +7,7 @@ import com.workoutapp.data.database.entities.WorkoutEntity
 import com.workoutapp.data.database.entities.WorkoutExerciseEntity
 import com.workoutapp.domain.model.*
 import com.workoutapp.domain.repository.WorkoutRepository
+import com.workoutapp.domain.usecase.LiftHistory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.*
@@ -96,12 +97,6 @@ class WorkoutRepositoryImpl @Inject constructor(
             .any { it.format == format && it.status == WorkoutStatus.COMPLETED }
     }
 
-    override fun getWorkoutsByStatus(status: WorkoutStatus): Flow<List<Workout>> {
-        return workoutDao.getWorkoutsByStatus(status).map { workouts ->
-            workouts.map { it.toDomain(emptyList()) }
-        }
-    }
-
     override suspend fun addExerciseToWorkout(workoutId: String, exercise: WorkoutExercise) {
         workoutDao.insertWorkoutExercises(listOf(exercise.toEntity(workoutId)))
     }
@@ -184,6 +179,11 @@ class WorkoutRepositoryImpl @Inject constructor(
     override suspend fun getExerciseLastPerformedDates(): Map<String, Date> {
         return workoutDao.getExerciseLastPerformedDates()
             .associate { it.exerciseId to it.lastDate }
+    }
+
+    override suspend fun getLiftHistory(exercises: List<Exercise>, recoveryIds: Collection<String>): Map<String, LiftHistory> {
+        val rows = workoutDao.getStrengthRows(exercises.map { it.id }).groupBy({ it.exerciseId }, { it.workoutId to it.sets })
+        return exercises.associate { it.id to LiftHistory.of(it, rows[it.id].orEmpty(), recoveryIds) }
     }
 
     override suspend fun getCompletedWorkoutSummariesSince(since: Date): List<CompletedWorkoutSummary> {

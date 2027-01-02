@@ -97,6 +97,7 @@ class InitializeExercisesUseCase @Inject constructor(
         private const val KEY_SIT_UP_READY = "sit_up_ready"
         private const val KEY_FULL_BODY_EXERCISES_ON = "full_body_exercises_on"
         private const val KEY_USUAL_WEIGHTS_REBUILT = "usual_weights_rebuilt"
+        private const val KEY_REAL_WEIGHTS_REBUILT = "real_weights_rebuilt"
         const val KEY_INNER_OUTER_THIGH_MERGED = "inner_outer_thigh_merged"
         const val KEY_PROFILE_REBUILD_NEEDED = "profile_rebuild_needed"
 
@@ -518,9 +519,10 @@ class InitializeExercisesUseCase @Inject constructor(
 
             // Stored profiles were worked out in a way that kept the lighter weights of a recovery week, and they
             // only change when an exercise is done again. Asks once for the rebuild below.
-            safeRun(KEY_USUAL_WEIGHTS_REBUILT) {
-                rebuildGuard.withLock { check(prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, true).commit()) { "could not store the flag" } }
-            }
+            safeRun(KEY_USUAL_WEIGHTS_REBUILT) { askForProfileRebuild() }
+
+            // They also learned bodyweight that was logged as weight, and never saw a lift of heavy triples as stuck.
+            safeRun(KEY_REAL_WEIGHTS_REBUILT) { askForProfileRebuild() }
 
             // A trailing space in the Hevy name kept this apart from the leg exercise and counted it as chest.
             // Keep this the last seeding step: the Hevy import waits for its flag.
@@ -546,6 +548,10 @@ class InitializeExercisesUseCase @Inject constructor(
         } catch (e: Throwable) {
             Result.failure(e)
         }
+    }
+
+    private suspend fun askForProfileRebuild() = rebuildGuard.withLock {
+        check(prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, true).commit()) { "could not store the flag" }
     }
 
     /**

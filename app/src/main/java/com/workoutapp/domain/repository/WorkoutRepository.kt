@@ -5,7 +5,7 @@ import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutFormat
-import com.workoutapp.domain.model.WorkoutStatus
+import com.workoutapp.domain.usecase.LiftHistory
 import kotlinx.coroutines.flow.Flow
 import java.util.Date
 
@@ -28,7 +28,6 @@ interface WorkoutRepository {
     suspend fun getConditioningWorkoutsInMonth(gymId: Long): List<Workout>
     /** True when a completed conditioning workout of this [format] exists on [day]. */
     suspend fun hasConditioningWorkoutOn(gymId: Long, format: WorkoutFormat, day: Date): Boolean
-    fun getWorkoutsByStatus(status: WorkoutStatus): Flow<List<Workout>>
     suspend fun addExerciseToWorkout(workoutId: String, exercise: WorkoutExercise)
     suspend fun replaceExercisesForWorkout(workoutId: String, exercises: List<WorkoutExercise>)
     suspend fun updateWorkoutExercise(exercise: WorkoutExercise)
@@ -43,5 +42,7 @@ interface WorkoutRepository {
     suspend fun getInProgressStrengthWorkoutId(gymId: Long): String?
     suspend fun getInProgressConditioningWorkout(gymId: Long): Workout?
     suspend fun getExerciseLastPerformedDates(): Map<String, Date>
+    /** What was lifted in completed strength workouts, for each of [exercises]. Empty for one that was never done. */
+    suspend fun getLiftHistory(exercises: List<Exercise>, recoveryIds: Collection<String>): Map<String, LiftHistory>
     suspend fun getCompletedWorkoutSummariesSince(since: Date): List<CompletedWorkoutSummary>
 }

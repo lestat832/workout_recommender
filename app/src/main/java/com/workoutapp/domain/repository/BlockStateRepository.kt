@@ -26,4 +26,9 @@ interface BlockStateRepository {
      * week-4 deload workout.
      */
     suspend fun advanceBlock(gymId: Long)
+
+    /** Remembers that a completed workout was a recovery one, so that its lighter weights are not learned. */
+    suspend fun markRecovery(workoutId: String)
+
+    suspend fun recoveryWorkoutIds(): kotlin.collections.Set<String>
 }

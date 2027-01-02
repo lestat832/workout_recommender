@@ -3,9 +3,9 @@ package com.workoutapp.presentation.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.workoutapp.domain.model.Exercise
-import com.workoutapp.domain.model.WorkoutType
 import com.workoutapp.domain.repository.ExerciseRepository
 import com.workoutapp.domain.repository.WorkoutRepository
+import com.workoutapp.domain.usecase.FullBody
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,23 +35,10 @@ class AddExerciseViewModel @Inject constructor(
                 val allExercises = exerciseRepository.getAllExercises().first()
                 val activeExerciseIds = exerciseRepository.getActiveUserExercises().first()
                 
-                // Filter to only user-selected exercises
-                val userSelectedExercises = allExercises.filter { exercise ->
-                    exercise.id in activeExerciseIds
-                }
-                
                 // Get exercises done in the last week
                 val recentExerciseIds = workoutRepository.getExerciseIdsFromLastWeek()
-                
-                // Filter out current exercises and recent exercises
-                // Ensure currentExerciseIds doesn't contain empty strings
-                val cleanCurrentExerciseIds = currentExerciseIds.filter { it.isNotBlank() }
-                val availableExercises = userSelectedExercises.filter { exercise ->
-                    exercise.id !in cleanCurrentExerciseIds && exercise.id !in recentExerciseIds
-                }
-                
-                
-                _exercises.value = availableExercises
+
+                _exercises.value = addableExercises(allExercises, activeExerciseIds, currentExerciseIds, recentExerciseIds)
             } catch (e: Exception) {
                 // Handle error - could add error state if needed
                 _exercises.value = emptyList()
@@ -61,3 +48,11 @@ class AddExerciseViewModel @Inject constructor(
         }
     }
 }
+
+/**
+ * The exercises that are switched on, without those in the workout or done in the last week. Back raises and
+ * sit ups are done in every workout, so the last week does not hide them: one that was removed can come back.
+ */
+internal fun addableExercises(
+    all: List<Exercise>, active: List<String>, current: List<String>, recent: List<String>
+): List<Exercise> = all.filter { it.id in active && it.id !in current && (it.id !in recent || it.id in FullBody.CORE_IDS) }

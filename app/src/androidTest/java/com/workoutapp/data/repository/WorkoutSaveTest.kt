@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.workoutapp.data.database.WorkoutDatabase
 import com.workoutapp.domain.model.*
 import com.workoutapp.domain.model.Set as WorkoutSet
+import com.workoutapp.domain.usecase.LiftHistory
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -75,5 +76,34 @@ class WorkoutSaveTest {
         repo.saveWorkout(base.copy(exercises = rows.map { it.copy(sets = listOf(WorkoutSet(8, 50f, false))) }))
         assertEquals(emptySet<String>(), repo.getExerciseLastPerformedDates().keys)
         assertEquals(emptyList<String>(), repo.getExerciseIdsFromLastWeek())
+    }
+
+    @Test fun liftHistoryHoldsFinishedStrengthWorkoutsNewestFirst() = runBlocking {
+        val row = bench.copy(id = "row", name = "Row")
+        fun day(n: Int) = Calendar.getInstance().apply { clear(); set(2026, Calendar.MAY, n, 18, 0) }.time
+        suspend fun store(id: String, day: Int, vararg rows: WorkoutSet, format: WorkoutFormat = WorkoutFormat.STRENGTH) = repo.createWorkoutWithExercises(
+            workout(WorkoutStatus.COMPLETED, day(day), format).copy(
+                id = id, exercises = rows.mapIndexed { i, set -> WorkoutExercise("$id-$i", id, bench, listOf(set)) }
+            )
+        )
+        // Not stored in the order of their dates.
+        store("b", 2, WorkoutSet(8, 105f, true))
+        store("a", 1, WorkoutSet(8, 100f, true))
+        store("c", 3, WorkoutSet(8, 110f, true))
+        store("twice", 4, WorkoutSet(8, 115f, true), WorkoutSet(5, 115f, true))
+        store("amrap", 5, WorkoutSet(20, 45f, true), format = WorkoutFormat.AMRAP)
+        store("unfinished", 6, WorkoutSet(8, 200f, false))
+
+        val history = repo.getLiftHistory(listOf(bench), setOf("b")).getValue(bench.id)
+        assertEquals(
+            listOf(
+                listOf(WorkoutSet(8, 115f, true), WorkoutSet(5, 115f, true)),
+                listOf(WorkoutSet(8, 110f, true)),
+                listOf(WorkoutSet(8, 100f, true))
+            ),
+            history.normal
+        )
+        assertEquals(listOf(listOf(WorkoutSet(8, 105f, true))), history.recovery)
+        assertEquals(mapOf(row.id to LiftHistory()), repo.getLiftHistory(listOf(row), emptySet()))
     }
 }

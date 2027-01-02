@@ -41,4 +41,15 @@ class BlockStateRepositoryImpl @Inject constructor(
             .putInt(numberKey, currentNumber + 1)
             .apply()
     }
+
+    override suspend fun markRecovery(workoutId: String) {
+        prefs.edit().putStringSet(RECOVERY_WORKOUTS, recoveryWorkoutIds() + workoutId).apply()
+    }
+
+    // A copy: the set that SharedPreferences hands out must not be changed or kept.
+    override suspend fun recoveryWorkoutIds(): Set<String> = prefs.getStringSet(RECOVERY_WORKOUTS, null).orEmpty().toSet()
+
+    private companion object {
+        const val RECOVERY_WORKOUTS = "recovery_workouts"
+    }
 }

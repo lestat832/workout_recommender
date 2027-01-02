@@ -4,7 +4,6 @@ import androidx.room.*
 import com.workoutapp.data.database.entities.ExerciseEntity
 import com.workoutapp.data.database.entities.WorkoutEntity
 import com.workoutapp.data.database.entities.WorkoutExerciseEntity
-import com.workoutapp.domain.model.WorkoutStatus
 import kotlinx.coroutines.flow.Flow
 import java.util.Date
 
@@ -146,9 +145,6 @@ interface WorkoutDao {
         endDate: Date
     ): List<WorkoutEntity>
 
-    @Query("SELECT * FROM workouts WHERE status = :status ORDER BY date DESC")
-    fun getWorkoutsByStatus(status: WorkoutStatus): Flow<List<WorkoutEntity>>
-
     /** In the order they were saved, which is the order of the workout. */
     @Query("SELECT * FROM workout_exercises WHERE workoutId = :workoutId ORDER BY rowid")
     suspend fun getWorkoutExercises(workoutId: String): List<WorkoutExerciseEntity>
@@ -189,6 +185,15 @@ interface WorkoutDao {
         GROUP BY we.exerciseId
     """)
     suspend fun getExerciseLastPerformedDates(): List<ExerciseLastPerformed>
+
+    /** Rows with a finished set from completed strength workouts, newest workout first and in the order of the workout. */
+    @Query("""
+        SELECT we.* FROM workout_exercises we
+        INNER JOIN workouts w ON we.workoutId = w.id
+        WHERE w.status = 'COMPLETED' AND w.format = 'STRENGTH' AND we.exerciseId IN (:exerciseIds) AND we.sets LIKE '%true%'
+        ORDER BY w.date DESC, w.id, we.rowid
+    """)
+    suspend fun getStrengthRows(exerciseIds: List<String>): List<WorkoutExerciseEntity>
 
     /**
      * Returns completed workouts on or after `sinceMillis` with exercise muscle groups

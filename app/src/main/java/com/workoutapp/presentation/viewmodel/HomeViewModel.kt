@@ -212,8 +212,7 @@ class HomeViewModel @Inject constructor(
             val state = com.workoutapp.domain.usecase.BlockPeriodization.computeState(
                 blockStartDate = blockStart,
                 blockNumber = blockNumber,
-                lastWorkoutDate = lastWorkout?.date,
-                plateauedExerciseCount = 0
+                lastWorkoutDate = lastWorkout?.date
             )
             _blockIndicator.value = state.phaseLabel
             recomputeIntensityHint(gymId)

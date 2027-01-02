@@ -1,5 +1,6 @@
 package com.workoutapp.domain.usecase
 
+import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.ExerciseProfile
 import com.workoutapp.domain.model.GlobalProfile
 import com.workoutapp.domain.model.LoadingPattern
@@ -9,6 +10,7 @@ import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.model.WorkoutStatus
 import com.workoutapp.domain.repository.TrainingProfileRepository
+import com.workoutapp.domain.repository.BlockStateRepository
 import com.workoutapp.domain.repository.WorkoutRepository
 import java.util.Calendar
 import javax.inject.Inject
@@ -30,9 +32,13 @@ internal fun usualSetCount(newestFirst: List<Int>): Int {
     return (if (recent.size < 3) recent.last() else recent[1]).coerceIn(2, 6)
 }
 
+/** Newest first, without the recovery workouts: their lighter weights are a plan and no new level. Never empties the list. */
+internal fun <T> withoutRecovery(sessions: List<T>, isRecovery: (T) -> Boolean): List<T> = sessions.filterNot(isRecovery).ifEmpty { sessions }
+
 class ProfileComputerUseCase @Inject constructor(
     private val workoutRepository: WorkoutRepository,
-    private val profileRepository: TrainingProfileRepository
+    private val profileRepository: TrainingProfileRepository,
+    private val blockStateRepository: BlockStateRepository
 ) {
 
     suspend fun recomputeFullProfile() {
@@ -79,9 +85,10 @@ class ProfileComputerUseCase @Inject constructor(
 
     // ── Exercise profiles ───────────────────────────────────────────────
 
-    private fun buildExerciseProfiles(
+    private suspend fun buildExerciseProfiles(
         allWorkouts: List<Workout>
     ): List<ExerciseProfile> {
+        val recoveryIds = blockStateRepository.recoveryWorkoutIds()
         val exerciseSessions = mutableMapOf<String, MutableList<ExerciseSession>>()
 
         for (workout in allWorkouts) {
@@ -90,7 +97,7 @@ class ProfileComputerUseCase @Inject constructor(
                 if (wex.sets.none { it.completed }) continue
                 exerciseSessions
                     .getOrPut(wex.exercise.id) { mutableListOf() }
-                    .add(ExerciseSession(workout, wex.sets))
+                    .add(ExerciseSession(workout, wex.exercise, Progression.realSets(wex.exercise, wex.sets)))
             }
         }
 
@@ -99,23 +106,26 @@ class ProfileComputerUseCase @Inject constructor(
             val strengthSessions = sessions.filter { it.workout.format == WorkoutFormat.STRENGTH }
             val allSessionCount = sessions.size
             val strengthCount = strengthSessions.size
+            // For weights and set counts. A plateau still counts recovery workouts: they are what ends it.
+            val normalSessions = withoutRecovery(strengthSessions) { it.workout.id in recoveryIds }
 
             // Loading pattern from last 5 STRENGTH sessions
             val loadingPattern = detectLoadingPattern(strengthSessions.take(5))
 
-            // Working weight from last 3 STRENGTH sessions (see usualWeight)
-            val workingWeight = computeWorkingWeight(strengthSessions.take(3))
+            // Working weight from last 3 normal STRENGTH sessions (see usualWeight). No suggestion comes from it any
+            // more: Progression reads the workouts. It stays for the stored row and for older builds.
+            val workingWeight = computeWorkingWeight(normalSessions.take(3))
 
             // Warmup weight and ramp steps
-            val (warmupWeight, rampSteps) = computeWarmupInfo(strengthSessions.take(3))
+            val (warmupWeight, rampSteps) = computeWarmupInfo(normalSessions.take(3))
 
             // Detect if bodyweight-only
             val bodyweightOnly = strengthSessions.take(3).all { session ->
                 session.sets.all { it.weight == 0f }
             } && strengthSessions.isNotEmpty()
 
-            // Preferred set/rep scheme from last 3 STRENGTH sessions
-            val (prefSets, prefRepsMin, prefRepsMax) = computePreferredScheme(strengthSessions.take(3))
+            // Preferred set/rep scheme from last 3 normal STRENGTH sessions
+            val (prefSets, prefRepsMin, prefRepsMax) = computePreferredScheme(normalSessions.take(3))
 
             // Plateau detection
             val (plateauFlag, plateauCount) = detectPlateau(strengthSessions)
@@ -154,6 +164,8 @@ class ProfileComputerUseCase @Inject constructor(
 
     private data class ExerciseSession(
         val workout: Workout,
+        val exercise: Exercise,
+        /** As they count for planning, see [Progression.realSets]. */
         val sets: List<com.workoutapp.domain.model.Set>
     )
 
@@ -202,16 +214,8 @@ class ProfileComputerUseCase @Inject constructor(
         }
     }
 
-    private fun computeWorkingWeight(sessions: List<ExerciseSession>): Float? {
-        val weights = sessions.mapNotNull { session ->
-            session.sets
-                .filter { it.weight > 0f && it.completed && it.reps >= 5 }
-                .maxByOrNull { it.weight }
-                ?.weight
-        }
-
-        return usualWeight(weights)
-    }
+    private fun computeWorkingWeight(sessions: List<ExerciseSession>): Float? =
+        usualWeight(sessions.mapNotNull { Progression.workingWeight(it.exercise, it.sets) })
 
     private fun computeWarmupInfo(sessions: List<ExerciseSession>): Pair<Float?, Int> {
         val infos = sessions.mapNotNull { session ->
@@ -275,12 +279,7 @@ class ProfileComputerUseCase @Inject constructor(
         val workingWeights = sessions
             .filter { it.workout.format == WorkoutFormat.STRENGTH }
             .take(6)
-            .mapNotNull { session ->
-                session.sets
-                    .filter { it.weight > 0f && it.completed && it.reps >= 5 }
-                    .maxByOrNull { it.weight }
-                    ?.weight
-            }
+            .mapNotNull { Progression.workingWeight(it.exercise, it.sets) }
 
         if (workingWeights.size < 2) return Pair(false, 0)
 

@@ -106,12 +106,35 @@ class StrengthSetPrescriberTest {
 
     @Test fun `doing exactly what the app asks earns the next step, in every pattern`() {
         val patterns = listOf(LoadingPattern.FLAT, LoadingPattern.ASCENDING_RAMP, LoadingPattern.RAMP_AND_HOLD)
-        for (pattern in patterns) for (sets in 2..6) for (weight in listOf(60, 90, 145, 170, 205, 265)) {
-            val asked = plan(bench, LiftHistory(List(5) { flat(weight, 7) }), profile(bench, sets = sets, pattern = pattern, warmupWeight = weight * 0.6f))
-            val done = asked.sets.map { WorkoutSet(it.targetRepsMax, it.recommendedWeight!!, true) }
-            val next = Progression.next(bench, LiftHistory(listOf(done) + List(5) { flat(weight, 7) }), 8)!!
-            assertTrue("$pattern, $sets sets, $weight lb: ${asked.weights()}", next.earned)
+        for (pattern in patterns) for (sets in 2..6) for (weight in listOf(60, 90, 145, 162, 170, 182, 192, 205, 222, 242, 265))
+            earnsEveryTime(bench, weight, profile(bench, sets = sets, pattern = pattern, warmupWeight = weight * 0.6f))
+        earnsEveryTime(assisted, 69, profile(assisted))
+    }
+
+    /** Three times: ask, do what the rows say, ask again. */
+    private fun earnsEveryTime(exercise: Exercise, weight: Int, profile: ExerciseProfile) {
+        var history = held(weight).normal
+        repeat(3) { time ->
+            val asked = plan(exercise, LiftHistory(history), profile)
+            history = listOf(SetPrefiller.fromPrescription(asked, exercise.equipment).map { it.copy(completed = true) }) + history
+            val next = Progression.next(exercise, LiftHistory(history), 8)!!
+            assertTrue("${profile.loadingPattern}, ${profile.preferredWorkingSets} sets, $weight lb, time ${time + 1}: ${asked.weights()}", next.earned)
         }
+    }
+
+    @Test fun `warm-ups go to the nearest 5 lb like ramps`() {
+        val plan = plan(pulldown, held(170), profile(pulldown, pattern = LoadingPattern.RAMP_AND_HOLD, warmupWeight = 132.5f), position = 1)
+        assertEquals(130f, plan.sets.first { it.setType == SetType.WARMUP }.recommendedWeight)
+    }
+
+    @Test fun `workouts without a usable weight ask for one on a lift that takes weight`() {
+        listOf(listOf(WorkoutSet(1, 225f, true)), flat(0, 10)).forEach { done ->
+            val press = plan(bench, LiftHistory(List(3) { done }), week = 2)
+            assertEquals("find a weight you can do for 8", press.rationale)
+            assertEquals(List(4) { 8 to null }, press.workingSets.map { it.targetRepsMax to it.recommendedWeight })
+            assertEquals("find a weight you can do for 10", plan(pulldown, LiftHistory(List(3) { done }), position = 1).rationale)
+        }
+        assertEquals("bodyweight — progress by adding reps", plan(pullUps, history(listOf(WorkoutSet(2, 45f, true))), position = 1).rationale)
     }
 
     @Test fun `a warm-up is always lighter than the working weight`() {
@@ -224,7 +247,8 @@ class StrengthSetPrescriberTest {
 
     @Test fun `the third lift gets the extra rep of week 2 when it has no weight, core does not`() {
         val more = Triple(4, 11, null)
-        assertEquals(listOf(more, more, more, core, core), plans(press, row, squat, backRaises, sitUps, week = 2, weight = 0))
+        val (dips, chins, pistols) = listOf(press, row, squat).map { it.copy(equipment = "Bodyweight") }
+        assertEquals(listOf(more, more, more, core, core), plans(dips, chins, pistols, backRaises, sitUps, week = 2, weight = 0))
         val same = Triple(4, 8, 100f)
         assertEquals(listOf(same, same, same, core, core), plans(press, row, squat, backRaises, sitUps, week = 2))
     }

@@ -120,7 +120,7 @@ class WorkoutViewModel @Inject constructor(
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         exercises = restored,
-                        prescriptions = labelsFor(restored, prescriptions),
+                        prescriptions = labelsFor(restored, coachLinesFor(restored, prescriptions)),
                         fatigueWarning = fatigueWarning,
                         restored = true
                     )
@@ -877,6 +877,19 @@ data class WorkoutUiState(
 fun labelsFor(stored: List<WorkoutExercise>, plans: Map<String, WorkoutPrescription>): Map<String, WorkoutPrescription> {
     val rows = stored.associate { it.id to it.sets.size }
     return plans.mapValues { (id, plan) -> if ((rows[id] ?: 0) < plan.sets.size) plan.copy(sets = emptyList()) else plan }
+}
+
+/**
+ * The plans for a workout from storage, without the coach line where the stored weights are not the planned ones:
+ * after an update, or when they were changed by hand, "up 10 lb" would stand above rows that are not up.
+ */
+fun coachLinesFor(stored: List<WorkoutExercise>, plans: Map<String, WorkoutPrescription>): Map<String, WorkoutPrescription> {
+    val byId = stored.associateBy { it.id }
+    return plans.mapValues { (id, plan) ->
+        val exercise = byId[id] ?: return@mapValues plan
+        val planned = SetPrefiller.fromPrescription(plan, exercise.exercise.equipment).maxOfOrNull { it.weight }
+        if (exercise.sets.maxOfOrNull { it.weight } == planned) plan else plan.copy(rationale = "")
+    }
 }
 
 /**

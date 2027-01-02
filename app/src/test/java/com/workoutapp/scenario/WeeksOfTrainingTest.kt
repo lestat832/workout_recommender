@@ -10,7 +10,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 import java.util.TimeZone
 
@@ -152,7 +151,6 @@ class WeeksOfTrainingTest {
         }
     }
 
-    @Ignore("Open: after a step of more than a tenth of the weight, 50 to 60 lb for example, a miss asks for 10 reps instead of 8 once")
     @Test fun `missed reps leave the goal where it is`() = forEveryPace(Clients.getsSeven, Clients.getsFour) { where, run ->
         // Until the app knows four workouts the goal still comes from the template.
         plans(run).forEach { lifts ->

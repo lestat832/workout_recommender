@@ -155,6 +155,17 @@ class WorkoutUiStateTest {
         assertEquals(SetType.WORKING, state.typeOf("more", 2))
     }
 
+    @Test fun `a restored exercise with other weights than planned loses the coach line`() {
+        fun plan(vararg weights: Float?) = WorkoutPrescription(weights.map { SetPrescription(SetType.WORKING, 6, 8, it) }, "up 10 lb", LoadingPattern.FLAT)
+        // The rows are at 100 lb.
+        val restored = listOf("older", "same", "rounded", "climb", "none").map { ex(it, true, false) }
+        val plans = coachLinesFor(restored, mapOf(
+            "older" to plan(110f, 110f), "same" to plan(100f, 100f), "rounded" to plan(101f, 101f), "climb" to plan(90f, 100f), "none" to plan(null, null)
+        ))
+        assertEquals(mapOf("older" to "", "same" to "up 10 lb", "rounded" to "up 10 lb", "climb" to "up 10 lb", "none" to ""), plans.mapValues { it.value.rationale })
+        assertEquals("the sets stay", 2, plans.getValue("older").sets.size)
+    }
+
     private fun core(vararg completed: Boolean) = ex("core", *completed).let { it.copy(exercise = it.exercise.copy(id = FullBody.BACK_RAISES)) }
     private val fresh = listOf(ex("new press", false), ex("new pull", false), ex("new legs", false),
         ex("generated core", false).let { it.copy(exercise = it.exercise.copy(id = FullBody.SIT_UPS)) })

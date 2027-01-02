@@ -59,7 +59,39 @@ class ProgressionTest {
     @Test fun `one very heavy single does not become the working weight`() {
         assertEquals(205f, Progression.workingWeight(bench, sets(205 to 8, 205 to 8, 260 to 1)))
         assertEquals("nothing but single heavy sets", 215f, Progression.workingWeight(bench, sets(225 to 2, 215 to 3)))
-        assertEquals("the only set there is", 225f, Progression.workingWeight(bench, sets(225 to 2)))
+        assertNull("one set of 2 says nothing about sets of 8", Progression.workingWeight(bench, sets(225 to 2)))
+        assertNull("nor on an assisted machine", Progression.workingWeight(assisted, sets(40 to 2)))
+        assertNull(Progression.next(bench, LiftHistory(listOf(sets(225 to 1))), 8))
+        assertEquals("the workouts before it do", 185f, Progression.next(bench, LiftHistory(listOf(sets(225 to 1)) + List(4) { flat(185, 8) }), 8)!!.weight)
+    }
+
+    @Test fun `one top set with lighter ones after it holds the usual weight`() {
+        val next = next(incline, 120, sets(130 to 8, 120 to 8, 120 to 8, 120 to 8))
+        assertEquals(120f to false, next.weight to next.earned)
+        assertFalse("also once 130 is usual", next(incline, 130, sets(130 to 8, 120 to 8, 120 to 8, 120 to 8)).earned)
+        assertFalse("less help once, then more", next(assisted, 60, sets(60 to 10, 65 to 10, 65 to 10), 10).earned)
+    }
+
+    @Test fun `a climb to one top set earns the step, also with heavier low sets behind it`() {
+        assertEquals(180f, next(pulldown, 170, sets(140 to 8, 150 to 8, 160 to 8, 170 to 8)).weight)
+        assertEquals(210f, next(bench, 205, sets(185 to 8, 205 to 8, 225 to 2, 225 to 1)).weight)
+        assertEquals("a light set to finish with is no back-off set", 180f, next(pulldown, 170, sets(160 to 8, 170 to 8, 100 to 15)).weight)
+    }
+
+    @Test fun `steps of more than a tenth keep asking for 8`() {
+        var history = List(5) { flat(50, 8) }
+        listOf(60, 70, 80).forEach { weight ->
+            val asked = Progression.next(pulldown, LiftHistory(history), 10)!!
+            assertEquals("$weight", Triple(weight.toFloat(), 8, true), Triple(asked.weight, asked.repsGoal, asked.earned))
+            history = listOf(flat(weight, 8)) + history
+        }
+    }
+
+    @Test fun `a miss after a step of more than a tenth keeps the goal`() {
+        val missed = Progression.next(pulldown, LiftHistory(listOf(flat(60, 7)) + List(3) { flat(50, 8) }), 10)!!
+        assertEquals(Triple(60f, 8, false), Triple(missed.weight, missed.repsGoal, missed.earned))
+        val again = Progression.next(pulldown, LiftHistory(listOf(flat(60, 8), flat(60, 7)) + List(3) { flat(50, 8) }), 10)!!
+        assertTrue("8s at the second try are enough", again.earned)
     }
 
     @Test fun `the top of a pyramid does not raise the weight`() {

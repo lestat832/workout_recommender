@@ -57,15 +57,16 @@ object Progression {
     /**
      * The hardest weight done for 5 reps or more. Sets with fewer reps count only when there are two of them and they
      * are much heavier, as triples after a warm-up are. So 205 x 8 stays the working weight when singles follow it.
+     * Null when one set of a few reps is all there is: that says nothing about sets of 8.
      */
     fun workingWeight(exercise: Exercise, sets: List<WorkoutSet>): Float? {
         val done = loaded(exercise, sets)
         if (done.isEmpty()) return null
-        if (isAssisted(exercise)) return done.filter { it.reps >= 5 }.ifEmpty { done }.minOf { it.weight }
+        if (isAssisted(exercise)) return done.filter { it.reps >= 5 }.ifEmpty { done.takeIf { it.size > 1 }.orEmpty() }.minOfOrNull { it.weight }
         val solid = done.filter { it.reps >= 5 }.maxOfOrNull { it.weight }
-        // The weight that two sets reached, or the only set there is.
+        // The weight that two sets reached.
         val low = done.filter { it.reps < 5 && it.weight * 0.8f > (solid ?: 0f) }.map { it.weight }.sortedDescending()
-        return low.getOrNull(1) ?: solid ?: low.first()
+        return low.getOrNull(1) ?: solid
     }
 
     /** Finished sets with a weight. On an assisted machine 0 lb is the hardest there is, unless other sets have help. */
@@ -77,23 +78,38 @@ object Progression {
     private fun heavySets(exercise: Exercise, sets: List<WorkoutSet>, weight: Float) =
         loaded(exercise, sets).filter { if (isAssisted(exercise)) it.weight <= weight / HEAVY else it.weight >= weight * HEAVY }
 
+    /** One set at [weight] and lighter heavy ones after it. A climb ends on its top set. */
+    private fun backedOff(exercise: Exercise, sets: List<WorkoutSet>, weight: Float): Boolean {
+        val heavy = heavySets(exercise, sets, weight)
+        return heavy.count { it.weight == weight } == 1 &&
+            heavy.dropWhile { it.weight != weight }.any { if (isAssisted(exercise)) it.weight > weight else it.weight < weight }
+    }
+
     /**
      * The best set of each of the last five workouts, and the middle one of those: a miss or two changes nothing.
-     * Workouts much lighter than [weight] don't count, or sets of 15 at 110 would ask for 15 at 150.
+     * Workouts much lighter than [weight] don't count, or sets of 15 at 110 would ask for 15 at 150. Null when that
+     * leaves none.
      */
-    private fun repsGoal(exercise: Exercise, normal: List<List<WorkoutSet>>, weight: Float, template: Int): Int {
+    private fun repsGoal(exercise: Exercise, normal: List<List<WorkoutSet>>, weight: Float, template: Int): Int? {
         if (normal.size < 3) return template
         val best = normal.take(5).mapNotNull { sets ->
             val near = workingWeight(exercise, sets)?.takeIf { if (isAssisted(exercise)) it <= weight / HEAVY else it >= weight * HEAVY }
             near?.let { heavySets(exercise, sets, it).maxOf { set -> set.reps } }
         }.sorted()
-        if (best.isEmpty()) return template
+        if (best.isEmpty()) return null
         return best[(best.size - 1) / 2].coerceIn(LOWEST_GOAL, 20)
     }
 
-    /** What the next workout is asked for after [normal]. Also looks one workout back, so it falls late. */
-    private fun shownGoal(exercise: Exercise, normal: List<List<WorkoutSet>>, weight: Float, template: Int): Int =
-        max(repsGoal(exercise, normal, weight, template), repsGoal(exercise, normal.drop(1), weight, template))
+    /**
+     * What the next workout is asked for after [normal]. Also looks one workout back, so it falls late. When all were
+     * much lighter than [weight], the hardest of them show the goal.
+     */
+    private fun shownGoal(exercise: Exercise, normal: List<List<WorkoutSet>>, weight: Float, template: Int): Int {
+        fun goal(at: Float) = listOfNotNull(repsGoal(exercise, normal, at, template), repsGoal(exercise, normal.drop(1), at, template)).maxOrNull()
+        val done = normal.take(5).mapNotNull { workingWeight(exercise, it) }
+        val nearest = if (isAssisted(exercise)) done.minOrNull() else done.maxOrNull()
+        return goal(weight) ?: nearest?.let(::goal) ?: template
+    }
 
     fun step(exercise: Exercise, weight: Float): Float {
         fun uses(variants: Collection<String>) = variants.any { exercise.equipment.contains(it, ignoreCase = true) }
@@ -118,14 +134,15 @@ object Progression {
         val assisted = isAssisted(exercise)
         // The last workout is judged by what it was asked for, so that missing it again and again can't earn a step.
         val asked = shownGoal(exercise, history.normal.drop(1), usual, templateGoal)
-        val cleared = lastWeight != null && heavySets(exercise, last, lastWeight).size >= HEAVY_SETS_NEEDED &&
+        val cleared = lastWeight != null && heavySets(exercise, last, lastWeight).size >= HEAVY_SETS_NEEDED && !backedOff(exercise, last, lastWeight) &&
             loaded(exercise, last).filter { it.weight == lastWeight }.all { it.reps >= asked }
         val twice = lastWeight != null && loaded(exercise, last).count { if (assisted) it.weight <= lastWeight else it.weight >= lastWeight && it.reps >= 5 } >= 2
         val level = if (lastWeight == null || !cleared && !twice) usual else if (assisted) min(lastWeight, usual) else max(lastWeight, usual)
-        // The blend of two workouts can be off by a hair.
-        val earned = cleared && lastWeight != null && abs(lastWeight - level) < 0.01f
-        val goal = shownGoal(exercise, history.normal, level, templateGoal)
         val from = roundLoad(level, exercise.equipment)
+        // Compared as shown: a usual 242 is asked for as 240, and doing that is enough.
+        val lastShown = lastWeight?.let { roundLoad(it, exercise.equipment) }
+        val earned = cleared && lastShown != null && if (assisted) lastShown <= from else lastShown >= from
+        val goal = shownGoal(exercise, history.normal, level, templateGoal)
         val to = stepped(exercise, from)
         val change = "${formatLoad(abs(to - from))} lb"
         val here = "${formatLoad(from)} lb"

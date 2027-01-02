@@ -44,6 +44,9 @@ object StrengthSetPrescriber {
             next != null -> weighted(exercise, template, profile, history, next, if (isMain && isDeloadWeek) next.usual else next.weight)
             history.normal.isEmpty() && history.recovery.isEmpty() ->
                 flat(template.sets, template.repsMin, template.repsMax, null, "first time — find your working weight")
+            // Only 0 lb or a single heavy set so far, and no bodyweight lift.
+            isLoadedLift(exercise.equipment) ->
+                flat(setCount(template, profile, history), template.repsMin, template.repsMax, null, "find a weight you can do for ${template.repsMax}")
             else -> bodyweight(template, profile)
         }
         return when {
@@ -57,6 +60,9 @@ object StrengthSetPrescriber {
     private fun flat(sets: Int, repsMin: Int, repsMax: Int, weight: Float?, rationale: String) =
         WorkoutPrescription(List(sets) { SetPrescription(SetType.WORKING, repsMin, repsMax, weight) }, rationale, LoadingPattern.FLAT)
 
+    private fun setCount(template: Template, profile: ExerciseProfile?, history: LiftHistory): Int =
+        profile?.preferredWorkingSets?.takeIf { history.normal.size >= KNOWN_AFTER } ?: template.sets
+
     private fun bodyweight(template: Template, profile: ExerciseProfile?): WorkoutPrescription {
         val known = profile?.takeIf { it.strengthSessionCount >= KNOWN_AFTER }
         return flat(
@@ -69,7 +75,7 @@ object StrengthSetPrescriber {
     private fun weighted(
         exercise: Exercise, template: Template, profile: ExerciseProfile?, history: LiftHistory, next: NextWeight, target: Float
     ): WorkoutPrescription {
-        val sets = profile?.preferredWorkingSets?.takeIf { history.normal.size >= KNOWN_AFTER } ?: template.sets
+        val sets = setCount(template, profile, history)
         val repsMax = next.repsGoal
         val repsMin = (profile?.preferredRepsMin ?: template.repsMin).coerceAtMost(repsMax)
         // A climb on an assisted machine would start with the least help.
@@ -79,7 +85,7 @@ object StrengthSetPrescriber {
 
         return when (pattern) {
             LoadingPattern.RAMP_AND_HOLD -> {
-                val warmup = profile?.warmupWeight?.let { roundLoad(it, exercise.equipment) }?.takeIf(::isLeadIn)
+                val warmup = profile?.warmupWeight?.let(::roundToNearest5)?.takeIf(::isLeadIn)
                 val steps = if (warmup == null || profile.rampSteps <= 0) emptyList() else {
                     val increment = (target - warmup) / (profile.rampSteps + 1)
                     (1..profile.rampSteps.coerceAtMost(2)).map { roundToNearest5(warmup + increment * it) }.filter(::isLeadIn)

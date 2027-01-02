@@ -29,6 +29,8 @@ object FullBody {
     private const val DIPS = "27"
     private const val PULL_UPS = "7"
     private const val BENCH_OVERDUE_DAYS = 14
+    /** How long a lift that stopped getting heavier is left alone. */
+    private const val STUCK_REST_DAYS = 21
     /** Chest exercises that are no chest press. They can still be added by hand. */
     private val NO_PRESS = Regex("""\b(push press|fly|flye|flyes|crossover|pullover|shrug|row|chest pass)\b""", RegexOption.IGNORE_CASE)
     private val MAIN_SLOTS = listOf(LiftSlot.PUSH, LiftSlot.PULL, LiftSlot.LEGS)
@@ -89,7 +91,8 @@ object FullBody {
 
     /**
      * One workout from [pool], in training order. A slot without candidates is left out.
-     * [avoid] is what a shuffle should get away from. It gives way when nothing else is left.
+     * [avoid] is what a shuffle should get away from, and [plateaued] are lifts that rest for [STUCK_REST_DAYS] after
+     * they were last done. Both give way when nothing else is left.
      */
     fun pick(
         pool: List<Exercise>, lastPerformed: Map<String, Date>,
@@ -104,7 +107,7 @@ object FullBody {
             val allowed = if (slot == LiftSlot.PUSH || usedNew) all.filter { it.id in lastPerformed }.ifEmpty { all } else all
             val wanted = allowed.filterNot { it.id in avoid }.ifEmpty { allowed }
             val bench = wanted.firstOrNull { it.id == BARBELL_BENCH && benchIsOverdue(lastPerformed, now) }
-            val candidates = wanted.filterNot { it.id in plateaued }.ifEmpty { wanted }
+            val candidates = wanted.filterNot { it.id in plateaued && isResting(it.id, lastPerformed, now) }.ifEmpty { wanted }
             val picked = bench ?: ExerciseFreshness.weightedRandom(candidates, { ExerciseFreshness.weight(it.id, lastPerformed, now) }, random)
             picked?.also { if (it.id !in lastPerformed) usedNew = true }
         }
@@ -124,6 +127,11 @@ object FullBody {
     private fun benchIsOverdue(lastPerformed: Map<String, Date>, now: Date): Boolean {
         val days = ExerciseFreshness.daysSinceLastPerformed(BARBELL_BENCH, lastPerformed, now) ?: return false
         return days >= BENCH_OVERDUE_DAYS
+    }
+
+    private fun isResting(id: String, lastPerformed: Map<String, Date>, now: Date): Boolean {
+        val days = ExerciseFreshness.daysSinceLastPerformed(id, lastPerformed, now) ?: return false
+        return days < STUCK_REST_DAYS
     }
 
     /** The same every time, recovery weeks included. Null for other core exercises, which follow their history. */

@@ -1,5 +1,6 @@
 package com.workoutapp.domain.usecase
 
+import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.ExerciseProfile
 import com.workoutapp.domain.model.GlobalProfile
 import com.workoutapp.domain.model.LoadingPattern
@@ -96,7 +97,7 @@ class ProfileComputerUseCase @Inject constructor(
                 if (wex.sets.none { it.completed }) continue
                 exerciseSessions
                     .getOrPut(wex.exercise.id) { mutableListOf() }
-                    .add(ExerciseSession(workout, wex.sets))
+                    .add(ExerciseSession(workout, wex.exercise, Progression.realSets(wex.exercise, wex.sets)))
             }
         }
 
@@ -111,7 +112,8 @@ class ProfileComputerUseCase @Inject constructor(
             // Loading pattern from last 5 STRENGTH sessions
             val loadingPattern = detectLoadingPattern(strengthSessions.take(5))
 
-            // Working weight from last 3 normal STRENGTH sessions (see usualWeight)
+            // Working weight from last 3 normal STRENGTH sessions (see usualWeight). No suggestion comes from it any
+            // more: Progression reads the workouts. It stays for the stored row and for older builds.
             val workingWeight = computeWorkingWeight(normalSessions.take(3))
 
             // Warmup weight and ramp steps
@@ -162,6 +164,8 @@ class ProfileComputerUseCase @Inject constructor(
 
     private data class ExerciseSession(
         val workout: Workout,
+        val exercise: Exercise,
+        /** As they count for planning, see [Progression.realSets]. */
         val sets: List<com.workoutapp.domain.model.Set>
     )
 
@@ -210,16 +214,8 @@ class ProfileComputerUseCase @Inject constructor(
         }
     }
 
-    private fun computeWorkingWeight(sessions: List<ExerciseSession>): Float? {
-        val weights = sessions.mapNotNull { session ->
-            session.sets
-                .filter { it.weight > 0f && it.completed && it.reps >= 5 }
-                .maxByOrNull { it.weight }
-                ?.weight
-        }
-
-        return usualWeight(weights)
-    }
+    private fun computeWorkingWeight(sessions: List<ExerciseSession>): Float? =
+        usualWeight(sessions.mapNotNull { Progression.workingWeight(it.exercise, it.sets) })
 
     private fun computeWarmupInfo(sessions: List<ExerciseSession>): Pair<Float?, Int> {
         val infos = sessions.mapNotNull { session ->
@@ -283,12 +279,7 @@ class ProfileComputerUseCase @Inject constructor(
         val workingWeights = sessions
             .filter { it.workout.format == WorkoutFormat.STRENGTH }
             .take(6)
-            .mapNotNull { session ->
-                session.sets
-                    .filter { it.weight > 0f && it.completed && it.reps >= 5 }
-                    .maxByOrNull { it.weight }
-                    ?.weight
-            }
+            .mapNotNull { Progression.workingWeight(it.exercise, it.sets) }
 
         if (workingWeights.size < 2) return Pair(false, 0)
 

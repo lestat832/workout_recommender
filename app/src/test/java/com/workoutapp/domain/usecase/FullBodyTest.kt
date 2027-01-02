@@ -140,6 +140,21 @@ class FullBodyTest {
         assertEquals(pulldown, pick(listOf(pulldown), avoid = listOf(pulldown.id), seed = seed)[0])
     }
 
+    @Test fun `a stuck lift rests three weeks and then comes back`() {
+        fun rows(days: Long) = (0 until 200).count { pick(last = done + (pulldown.id to daysAgo(days)), plateaued = listOf(pulldown.id), seed = it)[1] == pulldown }
+        assertEquals(0, rows(20))
+        assertTrue(rows(21) > 50)
+    }
+
+    @Test fun `bench keeps its two weeks even when stuck`() {
+        fun benches(days: Long) = (0 until 200).count { pick(last = done + (bench.id to daysAgo(days)), plateaued = listOf(bench.id), seed = it)[0] == bench }
+        assertEquals(0, benches(13))
+        assertEquals(200, benches(14))
+    }
+
+    @Test fun `when every lift of a kind is resting, one of them still comes`() =
+        assertTrue(pick(from = listOf(bench, row, squat), plateaued = listOf(row.id))[1] == row)
+
     @Test fun `four bodyweight exercises need no equipment entry`() {
         val gym = listOf("Barbell", "Machine")
         listOf(dips, ex("7", STRENGTH_PULL, BACK, equipment = "Bodyweight"), backRaises, sitUps).forEach { assertTrue(it.id, FullBody.canDo(it, gym)) }

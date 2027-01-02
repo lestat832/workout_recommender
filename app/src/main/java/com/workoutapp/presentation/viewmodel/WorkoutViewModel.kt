@@ -15,6 +15,7 @@ import com.workoutapp.domain.usecase.DeleteWorkoutUseCase
 import com.workoutapp.domain.usecase.FatigueAwareness
 import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.GenerateWorkoutUseCase
+import com.workoutapp.domain.usecase.LiftHistory
 import com.workoutapp.domain.usecase.LiftSlot
 import com.workoutapp.domain.usecase.ProfileComputerUseCase
 import com.workoutapp.domain.usecase.RestTimer
@@ -32,7 +33,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -225,12 +225,10 @@ class WorkoutViewModel @Inject constructor(
     private suspend fun blockStateOf(workout: Workout): BlockPeriodization.State? {
         val id = gymId ?: return null
         val (start, number) = blockStateRepository.getState(id) ?: (workout.date to 1)
-        val profiles = profileRepository.getExerciseProfiles(workout.exercises.map { it.exercise.id })
         return BlockPeriodization.computeState(
             blockStartDate = start,
             blockNumber = number,
             lastWorkoutDate = workoutRepository.getLastCompletedWorkoutByGym(id)?.date,
-            plateauedExerciseCount = FullBody.stuckLifts(workout.exercises.map { it.exercise }, profiles.filter { it.plateauFlag }.map { it.exerciseId }),
             now = workout.date
         )
     }
@@ -506,17 +504,7 @@ class WorkoutViewModel @Inject constructor(
         val profiles = profileRepository.getExerciseProfiles(exerciseIds)
             .associateBy { it.exerciseId }
 
-        // Fallback: load history for exercises without profiles. Back raises and sit ups have a fixed plan.
-        val needsHistory = exercises.filter { it.exercise.id !in FullBody.CORE_IDS && StrengthSetPrescriber.needsHistory(profiles[it.exercise.id]) }
-        val fullCandidates = if (needsHistory.isNotEmpty()) {
-            val completed = workoutRepository
-                .getWorkoutsByStatus(WorkoutStatus.COMPLETED)
-                .firstOrNull()
-                .orEmpty()
-            completed.take(HISTORY_LOOKBACK_WORKOUTS).mapNotNull {
-                workoutRepository.getWorkoutById(it.id)
-            }
-        } else emptyList()
+        val histories = workoutRepository.getLiftHistory(exercises.map { it.exercise }, blockStateRepository.recoveryWorkoutIds())
 
         val positions = FullBody.positions(exercises.map { it.exercise })
         return exercises.mapIndexed { index, workoutExercise ->
@@ -525,7 +513,7 @@ class WorkoutViewModel @Inject constructor(
                 exercise = exercise,
                 position = positions[index],
                 profile = profiles[exercise.id],
-                history = fullCandidates.mapNotNull { w -> w.exercises.firstOrNull { it.exercise.id == exercise.id } }.take(2),
+                history = histories[exercise.id] ?: LiftHistory(),
                 weekInBlock = blockState?.weekInBlock ?: 1,
                 isDeloadWeek = blockState?.isDeloadWeek ?: false
             )
@@ -753,7 +741,7 @@ class WorkoutViewModel @Inject constructor(
                     val newNumber = existing.second + 1
                     blockStateRepository.setState(gId, completedWorkout.date, newNumber)
                 }
-                // Completed scheduled or plateau week-4 deload: advance to next block
+                // Completed scheduled week-4 deload: advance to next block
                 blockState?.weekInBlock == 4 -> {
                     blockStateRepository.advanceBlock(gId)
                 }
@@ -920,11 +908,6 @@ private const val SHUFFLE_FAILED_MESSAGE = "Couldn't shuffle the workout. Try ag
 private const val SWAP_FAILED_MESSAGE = "Couldn't swap the exercise. Try again."
 private const val NOTHING_TO_SWAP_MESSAGE = "No other exercise to swap to."
 private const val DISCARD_FAILED_MESSAGE = "Couldn't discard your workout. Try again."
-
-// Number of most-recent completed workouts to scan when building the
-// per-exercise history window. Over-fetch beyond the 2-session minimum so
-// sessions that didn't include a given exercise don't starve the lookup.
-private const val HISTORY_LOOKBACK_WORKOUTS = 20
 
 // Dropped from 3 → 2 on 2026-04-20. After equipment + muscle-overlap +
 // 7-day cooldown filtering, the "similar" pool can be 5-6 exercises; a

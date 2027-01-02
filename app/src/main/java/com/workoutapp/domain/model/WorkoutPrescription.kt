@@ -6,8 +6,7 @@ data class SetPrescription(
     val setType: SetType,
     val targetRepsMin: Int,
     val targetRepsMax: Int,
-    val recommendedWeight: Float? = null,
-    val note: String? = null
+    val recommendedWeight: Float? = null
 )
 
 data class WorkoutPrescription(

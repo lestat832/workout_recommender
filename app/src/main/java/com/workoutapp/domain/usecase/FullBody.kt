@@ -143,10 +143,6 @@ object FullBody {
         }
     }
 
-    /** Main lifts that stopped getting heavier, which can bring a recovery week forward. Core and extras never count. */
-    fun stuckLifts(exercises: List<Exercise>, plateaued: Collection<String>): Int =
-        exercises.zip(positions(exercises)).count { (exercise, position) -> position < MAIN_LIFTS && exercise.id in plateaued }
-
     /** A main lift is swapped for another main lift. An accessory keeps to a shared muscle, so triceps do not become a row. */
     fun swapOptions(current: Exercise, pool: List<Exercise>): List<Exercise> {
         val slot = slotOf(current) ?: return emptyList()

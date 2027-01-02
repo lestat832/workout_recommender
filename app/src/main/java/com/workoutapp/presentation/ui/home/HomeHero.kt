@@ -41,7 +41,7 @@ fun workoutTitle(workout: Workout): String = when (workout.format) {
     WorkoutFormat.STRENGTH -> FullBody.title(FullBody.done(workout))
 }
 
-/** "Week 2 of 4 · Volume phase · Add reps" reads better as "Week 2 of 4: add reps". */
+/** "Week 2 of 4 · Volume phase · Build up" reads better as "Week 2 of 4: build up". */
 fun shortPhase(label: String): String {
     val parts = label.split(" · ")
     return if (parts.size < 2) label else "${parts.first()}: ${parts.last().replaceFirstChar { it.lowercase() }}"

@@ -3,6 +3,7 @@ package com.workoutapp.scenario
 import com.workoutapp.domain.usecase.BlockPeriodization.DeloadReason
 import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.LiftSlot
+import com.workoutapp.domain.usecase.Progression
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,7 +42,7 @@ class WeeksOfTrainingTest {
     @Test fun `weights never drift down when everything is done as suggested`() = forEveryRun(Clients.obedient + Clients.onePlus + Clients.addsFive) { where, run ->
         suggestions(run).forEach { (_, shown) ->
             shown.zipWithNext { a, b ->
-                assertTrue("$where, ${b.lift.exercise.name}, session ${b.session}: ${a.lift.suggested} became ${b.lift.suggested}", b.lift.suggested!! >= a.lift.suggested!!)
+                assertTrue("$where, ${b.lift.exercise.name}, session ${b.session}: ${a.lift.suggested} became ${b.lift.suggested}", gain(b.lift.exercise, a.lift.suggested!!, b.lift.suggested!!) >= 0f)
             }
         }
     }
@@ -58,12 +59,13 @@ class WeeksOfTrainingTest {
     }
 
     @Test fun `no step is bigger than 10 lb for a press or a pull, or 20 lb for legs`() = forEveryRun { where, run ->
-        suggestions(run).values.forEach { shown ->
-            shown.zipWithNext { a, b ->
-                val most = if (b.lift.position == LiftSlot.LEGS.ordinal) 20f else 10f
-                val step = b.lift.suggested!! - a.lift.suggested!!
-                assertTrue("$where, ${b.lift.exercise.name}, session ${b.session}: $step", kotlin.math.abs(step) <= most)
-            }
+        // Against what the client lifted in the last normal workout. Someone who adds weight himself is built on.
+        suggestions(run).values.flatten().forEach { b ->
+            val lifted = run.take(b.session).filter { !it.state.isDeloadWeek }.flatMap { it.main }.lastOrNull { it.exercise.id == b.lift.exercise.id }
+                ?.let { Progression.workingWeight(it.exercise, it.done) } ?: return@forEach
+            val most = if (b.lift.position == LiftSlot.LEGS.ordinal) 20f else 10f
+            val step = b.lift.suggested!! - lifted
+            assertTrue("$where, ${b.lift.exercise.name}, session ${b.session}: $step", kotlin.math.abs(step) <= most)
         }
     }
 
@@ -78,8 +80,13 @@ class WeeksOfTrainingTest {
                 fun normal(of: List<Session>) = of.filter { !it.state.isDeloadWeek }.flatMap { it.main }.filter { it.exercise.id == light.exercise.id }.mapNotNull { it.suggested }
                 val before = normal(run.take(i)).lastOrNull()
                 val after = normal(run.drop(i + 1)).firstOrNull()
-                if (before != null) assertTrue("$where, ${light.exercise.name}: lighter in recovery", light.suggested!! < before)
-                if (before != null && after != null) assertTrue("$where, ${light.exercise.name}: $before, then $after", after >= before)
+                val name = "$where, ${light.exercise.name}"
+                if (Progression.isAssisted(light.exercise)) {
+                    // Less help would be harder, so the help stays and the reps go down.
+                    if (before != null) assertTrue("$name: no less help in recovery", gain(light.exercise, before, light.suggested!!) <= 0f)
+                    assertTrue("$name: fewer reps in recovery", light.plan.rationale.startsWith("Deload · fewer reps"))
+                } else if (before != null) assertTrue("$name: lighter in recovery", light.suggested!! < before)
+                if (before != null && after != null) assertTrue("$name: $before, then $after", gain(light.exercise, before, after) >= 0f)
             }
         }
     }

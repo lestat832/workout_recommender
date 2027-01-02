@@ -42,9 +42,8 @@ class StrengthSessionTextTest {
     }
 
     @Test fun `the deload note says bodyweight only for bodyweight moves`() {
-        assertTrue("120 lb, 3 sets" in StrengthSetPrescriber.deloadNote(120f, "Barbell", 3))
-        assertTrue("bodyweight, 3 sets" in StrengthSetPrescriber.deloadNote(null, "Bodyweight", 3))
-        val barbell = StrengthSetPrescriber.deloadNote(null, "Barbell", 3)
+        assertTrue("bodyweight, 3 sets" in StrengthSetPrescriber.deloadNote("Bodyweight", 3))
+        val barbell = StrengthSetPrescriber.deloadNote("Barbell", 3)
         assertTrue("light weight, 3 sets" in barbell)
         assertFalse("bodyweight" in barbell)
     }

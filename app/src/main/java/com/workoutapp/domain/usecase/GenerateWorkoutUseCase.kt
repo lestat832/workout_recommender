@@ -37,8 +37,7 @@ class GenerateWorkoutUseCase @Inject constructor(
             BlockPeriodization.computeState(
                 blockStartDate = start,
                 blockNumber = number,
-                lastWorkoutDate = workoutRepository.getLastCompletedWorkoutByGym(id)?.date,
-                plateauedExerciseCount = FullBody.stuckLifts(selected, plateaued)
+                lastWorkoutDate = workoutRepository.getLastCompletedWorkoutByGym(id)?.date
             )
         }
         return GeneratedWorkout(selected, blockState)

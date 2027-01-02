@@ -3,6 +3,7 @@ package com.workoutapp.scenario
 import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.SetType
 import com.workoutapp.domain.usecase.FullBody
+import com.workoutapp.domain.usecase.LiftHistory
 import com.workoutapp.domain.usecase.LiftSlot
 import com.workoutapp.domain.usecase.SetFlow
 import com.workoutapp.domain.usecase.StrengthSetPrescriber
@@ -12,6 +13,7 @@ import org.junit.Before
 import org.junit.Test
 import java.util.TimeZone
 import kotlin.random.Random
+import com.workoutapp.domain.model.Set as WorkoutSet
 
 /** Numbers for a coach to judge, printed to the log. Nothing here says what is right. */
 class TrainingMeasurementsTest {
@@ -30,12 +32,13 @@ class TrainingMeasurementsTest {
 
     @Test fun `C2 and C3 - how weights and rep targets move in twelve weeks`() = each("C2, C3: first against last suggestion of each lift, outside recovery") { runs ->
         val lifts = runs.flatMap { run -> normalMain(run).groupBy { it.exercise.id }.values }.filter { it.size >= 2 }
-        val weights = lifts.map { l -> l.mapNotNull { it.suggested } }.filter { it.size >= 2 }
+        // Steps between suggestions. Less help on an assisted exercise is a step up.
+        val weights = lifts.map { l -> l.filter { it.suggested != null }.zipWithNext { a, b -> gain(a.exercise, a.suggested!!, b.suggested!!) } }.filter { it.isNotEmpty() }
         val reps = lifts.map { l -> l.last().targetReps - l.first().targetReps }
-        val rises = weights.sumOf { w -> w.zipWithNext().count { (a, b) -> b > a } }
-        val falls = weights.sumOf { w -> w.zipWithNext().count { (a, b) -> b < a } }
-        "lifts ${weights.size}, steps up $rises, steps down $falls, biggest gain ${weights.maxOfOrNull { it.last() - it.first() }} lb, " +
-            "mean gain ${weights.map { it.last() - it.first() }.mean()} lb | rep target ${reps.minOrNull()}..${reps.maxOrNull()}, mean ${reps.mean()}, " +
+        val rises = weights.sumOf { w -> w.count { it > 0f } }
+        val falls = weights.sumOf { w -> w.count { it < 0f } }
+        "lifts ${weights.size}, steps up $rises, steps down $falls, biggest gain ${weights.maxOfOrNull { it.sum() }} lb, " +
+            "mean gain ${weights.map { it.sum() }.mean()} lb | rep target ${reps.minOrNull()}..${reps.maxOrNull()}, mean ${reps.mean()}, " +
             "highest ${lifts.flatten().maxOf { it.targetReps }}, lowest ${lifts.flatten().minOf { it.targetReps }} | " +
             "main lifts without a weight to go by ${runs.flatten().flatMap { it.main }.let { all -> "${all.count { it.suggested == null && it.done.any { s -> s.weight > 0f } }} of ${all.size}" }}"
     }
@@ -127,8 +130,9 @@ class TrainingMeasurementsTest {
     @Test fun `C9 - light barbell lifts in recovery`() {
         println("\n== C9: recovery weight of a barbell press, and of loads a beginner uses")
         for (w in listOf(45f, 50f, 55f, 60f, 95f, 52.5f)) {
-            val profile = com.workoutapp.domain.model.ExerciseProfile("x", currentWorkingWeight = w, strengthSessionCount = 5, preferredWorkingSets = 4)
-            println("$w -> " + StrengthSetPrescriber.prescribeFromProfile(0, profile, "Barbell", 4, true).sets.map { it.recommendedWeight })
+            val bench = Tables.synthetic.all.first { it.id == "1" }
+            val history = LiftHistory(List(5) { List(4) { WorkoutSet(8, w, true) } })
+            println("$w -> " + StrengthSetPrescriber.plan(bench, 0, null, history, 4, true).sets.map { it.recommendedWeight })
         }
     }
 

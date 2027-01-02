@@ -12,6 +12,7 @@ import com.workoutapp.domain.model.Set as WorkoutSet
 import com.workoutapp.domain.model.SetType
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutExercise
+import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.model.WorkoutPrescription
 import com.workoutapp.domain.model.WorkoutStatus
 import com.workoutapp.domain.model.WorkoutType
@@ -20,8 +21,10 @@ import com.workoutapp.domain.repository.TrainingProfileRepository
 import com.workoutapp.domain.repository.WorkoutRepository
 import com.workoutapp.domain.usecase.BlockPeriodization
 import com.workoutapp.domain.usecase.FullBody
+import com.workoutapp.domain.usecase.LiftHistory
 import com.workoutapp.domain.usecase.LiftSlot
 import com.workoutapp.domain.usecase.ProfileComputerUseCase
+import com.workoutapp.domain.usecase.Progression
 import com.workoutapp.domain.usecase.SetPrefiller
 import com.workoutapp.domain.usecase.StrengthSetPrescriber
 import com.workoutapp.domain.usecase.isLoadedLift
@@ -98,7 +101,11 @@ internal fun ownWeight(exercise: Exercise, offset: Int): Float {
     return base + if (exercise.equipment == "Dumbbell") offset * 2.5f else offset * 5f
 }
 
-/** What a client does with the rows the app filled in. [own] is the weight from [ownWeight]. */
+/** How much harder [to] is than [from]. On an assisted exercise more weight is more help. */
+internal fun gain(exercise: Exercise, from: Float, to: Float): Float = (to - from) * harder(exercise)
+private fun harder(exercise: Exercise) = if (Progression.isAssisted(exercise)) -1 else 1
+
+/** What a client does with the rows the app filled in. [own] is the weight from [ownWeight], [harder] is -1 where more weight is easier. */
 internal class Client(
     val name: String,
     /** Days after the first Monday. */
@@ -106,24 +113,24 @@ internal class Client(
     /** Weights, as a share of the working weight, of the sessions before the app took over. */
     val before: List<Float> = List(4) { 1f },
     val isNew: Boolean = false,
-    val lift: (rows: List<WorkoutSet>, own: Float) -> List<WorkoutSet> = { rows, _ -> rows }
+    val lift: (rows: List<WorkoutSet>, own: Float, harder: Int) -> List<WorkoutSet> = { rows, _, _ -> rows }
 )
 
 internal object Clients {
     fun week(perWeek: Int, weeks: Int) = (0 until weeks).flatMap { w -> listOf(0, 2, 4).take(perWeek).map { w * 7 + it } }
     private val threeTimes = week(3, 12)
 
-    private fun reps(max: List<Int>): (List<WorkoutSet>, Float) -> List<WorkoutSet> = { rows, own ->
+    private fun reps(max: List<Int>): (List<WorkoutSet>, Float, Int) -> List<WorkoutSet> = { rows, own, harder ->
         // Lighter than the own weight gives about one rep for every 3%.
         rows.mapIndexed { i, set ->
-            val extra = if (own > 0f) (((own - set.weight) / own).coerceAtLeast(0f) * 33).toInt() else 0
+            val extra = if (own > 0f) (((own - set.weight) * harder / own).coerceAtLeast(0f) * 33).toInt() else 0
             set.copy(reps = minOf(set.reps, max.getOrElse(i) { max.last() } + extra))
         }
     }
 
     val asPlanned = Client("does as planned", threeTimes)
-    val onePlus = Client("one rep over the top", threeTimes) { rows, _ -> rows.map { it.copy(reps = it.reps + 1) } }
-    val addsFive = Client("adds 5 lb on his own", threeTimes) { rows, _ -> rows.map { if (it.weight > 0f) it.copy(weight = it.weight + 5f) else it } }
+    val onePlus = Client("one rep over the top", threeTimes) { rows, _, _ -> rows.map { it.copy(reps = it.reps + 1) } }
+    val addsFive = Client("adds 5 lb on his own", threeTimes) { rows, _, harder -> rows.map { if (it.weight > 0f) it.copy(weight = it.weight + 5f * harder) else it } }
     val misses = Client("misses: 7, 6, 5, 5", threeTimes, lift = reps(listOf(7, 6, 5, 5)))
     val missesBadly = Client("misses: 4, 4, 3, 3", threeTimes, lift = reps(listOf(4, 4, 3, 3)))
     val onceAWeek = Client("once a week", week(1, 12))
@@ -165,7 +172,8 @@ internal fun simulate(table: Table, client: Client, seed: Int, equipment: List<S
             // Five earlier sessions, the last two at the weight of today: a pattern, and no plateau yet.
             listOf(0f, 0f, 5f, 5f, 10f).forEachIndexed { i, less ->
                 val sets = client.before.map { share ->
-                    val w = if (own == 0f) 0f else (own - less) * share
+                    // Easier was less weight, or more help.
+                    val w = if (own == 0f) 0f else if (harder(exercise) > 0) (own - less) * share else (own + less) * (2 - share)
                     WorkoutSet(8, kotlin.math.round(w / 2.5f) * 2.5f, true)
                 }
                 val at = FIRST_MONDAY.plusDays(-table.doneDaysAgo.getValue(exercise.id) - i * 9)
@@ -184,23 +192,19 @@ internal fun simulate(table: Table, client: Client, seed: Int, equipment: List<S
         val plateaued = known.filterValues { it.plateauFlag }.keys
         val picked = FullBody.pick(pool, workouts.lastPerformed(), plateaued, emptySet(), now, random)
         val (start, number) = blocks.getState(GYM) ?: (now to 1)
-        val state = BlockPeriodization.computeState(
-            start, number, workouts.newestFirst().firstOrNull()?.date, FullBody.stuckLifts(picked, plateaued), now
-        )
-        // WorkoutViewModel.buildPrescriptions, with its look back over 20 workouts
-        val recent = workouts.newestFirst().take(20)
+        val state = BlockPeriodization.computeState(start, number, workouts.newestFirst().firstOrNull()?.date, now)
+        // WorkoutViewModel.buildPrescriptions
+        val histories = workouts.getLiftHistory(picked, blocks.recoveryWorkoutIds())
         val positions = FullBody.positions(picked)
         val lifts = picked.mapIndexed { i, exercise ->
             val plan = StrengthSetPrescriber.plan(
-                exercise, positions[i], known[exercise.id],
-                recent.mapNotNull { w -> w.exercises.firstOrNull { it.exercise.id == exercise.id } }.take(2),
-                state.weekInBlock, state.isDeloadWeek
+                exercise, positions[i], known[exercise.id], histories.getValue(exercise.id), state.weekInBlock, state.isDeloadWeek
             )
             val rows = SetPrefiller.fromPrescription(plan, exercise.equipment)
             val own = ownWeight(exercise, offset)
             // No weight from the app: the client enters the own one.
             val filled = if (rows.all { it.weight == 0f }) rows.map { it.copy(weight = own) } else rows
-            val done = if (positions[i] < FullBody.MAIN_LIFTS) client.lift(filled, own) else filled
+            val done = if (positions[i] < FullBody.MAIN_LIFTS) client.lift(filled, own, harder(exercise)) else filled
             Lift(exercise, positions[i], plan, rows, done.map { it.copy(completed = true) })
         }
         // WorkoutViewModel.updateAfterCompletion
@@ -232,6 +236,12 @@ private class FakeWorkouts : WorkoutRepository by unexpected() {
     fun lastPerformed(): Map<String, Date> =
         newestFirst().asReversed().flatMap { w -> w.exercises.filter { e -> e.sets.any { it.completed } }.map { it.exercise.id to w.date } }.toMap()
     override suspend fun getAllCompletedWorkoutsWithExercises() = newestFirst()
+    override suspend fun getLiftHistory(exercises: List<Exercise>, recoveryIds: Collection<String>): Map<String, LiftHistory> {
+        val strength = newestFirst().filter { it.status == WorkoutStatus.COMPLETED && it.format == WorkoutFormat.STRENGTH }
+        return exercises.associate { exercise ->
+            exercise.id to LiftHistory.of(exercise, strength.flatMap { w -> w.exercises.filter { it.exercise.id == exercise.id }.map { w.id to it.sets } }, recoveryIds)
+        }
+    }
     override suspend fun getWorkoutById(id: String) = done.firstOrNull { it.id == id }
 }
 

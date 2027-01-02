@@ -95,22 +95,32 @@ internal fun ownWeight(exercise: Exercise, offset: Int): Float {
 internal fun gain(exercise: Exercise, from: Float, to: Float): Float = (to - from) * harder(exercise)
 private fun harder(exercise: Exercise) = if (Progression.isAssisted(exercise)) -1 else 1
 
-/** What a client does with the rows the app filled in. [own] is the weight from [ownWeight], [harder] is -1 where more weight is easier. */
+/** What a client does with the rows the app filled in. */
+internal fun interface Effort {
+    /**
+     * [own] is the weight from [ownWeight], [harder] is -1 where more weight is easier, and [tried] is how many workouts
+     * this lift was done in before with this weight or a harder one.
+     */
+    fun lift(rows: List<WorkoutSet>, own: Float, harder: Int, tried: Int): List<WorkoutSet>
+}
+
 internal class Client(
     val name: String,
     /** Days after the first Monday. */
     val days: List<Int>,
     /** Weights, as a share of the working weight, of the sessions before the app took over. */
     val before: List<Float> = List(4) { 1f },
+    /** How much easier each of those sessions was, in lb, newest first: a pattern, and no plateau yet. */
+    val easier: List<Float> = listOf(0f, 0f, 5f, 5f, 10f),
     val isNew: Boolean = false,
-    val lift: (rows: List<WorkoutSet>, own: Float, harder: Int) -> List<WorkoutSet> = { rows, _, _ -> rows }
+    val effort: Effort = Effort { rows, _, _, _ -> rows }
 )
 
 internal object Clients {
     fun week(perWeek: Int, weeks: Int) = (0 until weeks).flatMap { w -> listOf(0, 2, 4).take(perWeek).map { w * 7 + it } }
     private val threeTimes = week(3, 12)
 
-    private fun reps(max: List<Int>): (List<WorkoutSet>, Float, Int) -> List<WorkoutSet> = { rows, own, harder ->
+    private fun reps(max: List<Int>) = Effort { rows, own, harder, _ ->
         // Lighter than the own weight gives about one rep for every 3%.
         rows.mapIndexed { i, set ->
             val extra = if (own > 0f) (((own - set.weight) * harder / own).coerceAtLeast(0f) * 33).toInt() else 0
@@ -119,21 +129,33 @@ internal object Clients {
     }
 
     val asPlanned = Client("does as planned", threeTimes)
-    val onePlus = Client("one rep over the top", threeTimes) { rows, _, _ -> rows.map { it.copy(reps = it.reps + 1) } }
-    val addsFive = Client("adds 5 lb on his own", threeTimes) { rows, _, harder -> rows.map { if (it.weight > 0f) it.copy(weight = it.weight + 5f * harder) else it } }
-    val misses = Client("misses: 7, 6, 5, 5", threeTimes, lift = reps(listOf(7, 6, 5, 5)))
-    val missesBadly = Client("misses: 4, 4, 3, 3", threeTimes, lift = reps(listOf(4, 4, 3, 3)))
+    val onePlus = Client("one rep over the top", threeTimes) { rows, _, _, _ -> rows.map { it.copy(reps = it.reps + 1) } }
+    val addsFive = Client("adds 5 lb on his own", threeTimes) { rows, _, harder, _ -> rows.map { if (it.weight > 0f) it.copy(weight = it.weight + 5f * harder) else it } }
+    val misses = Client("misses: 7, 6, 5, 5", threeTimes, effort = reps(listOf(7, 6, 5, 5)))
+    val missesBadly = Client("misses: 4, 4, 3, 3", threeTimes, effort = reps(listOf(4, 4, 3, 3)))
     val onceAWeek = Client("once a week", week(1, 12))
     val holiday = Client("holiday in weeks 6 and 7", threeTimes.filter { it / 7 !in 5..6 })
     val newcomer = Client("new to the app", threeTimes, isNew = true)
     val rampsUp = Client("ramps to one top set", threeTimes, before = listOf(0.7f, 0.8f, 0.9f, 1f))
     val rampsAndHolds = Client("ramps, then holds", threeTimes, before = listOf(0.6f, 0.8f, 1f, 1f, 1f))
+    private fun always(reps: Int) = Effort { rows, _, _, _ -> rows.map { it.copy(reps = minOf(it.reps, reps)) } }
+    val getsSeven = Client("gets 7 on every set", threeTimes, effort = always(7))
+    val getsFour = Client("gets 4 on every set", threeTimes, effort = always(4))
+    /** One rep short on the last set of every weight that is new to him, and all of them the second time. */
+    val twoTries = Client("needs two tries", threeTimes) { rows, own, _, tried ->
+        if (own == 0f || tried > 0) rows else rows.dropLast(1) + rows.last().let { it.copy(reps = it.reps - 1) }
+    }
+    val stuck = Client("starts stuck", threeTimes, easier = List(4) { 0f })
     /** Everyone whose lifts are finished as the app fills them in. */
     val obedient = listOf(asPlanned, onceAWeek, holiday, newcomer, rampsUp, rampsAndHolds)
-    val all = obedient + listOf(onePlus, addsFive, misses, missesBadly)
+    val all = obedient + listOf(onePlus, addsFive, misses, missesBadly, getsSeven, getsFour, twoTries, stuck)
 }
 
-internal class Lift(val exercise: Exercise, val position: Int, val plan: WorkoutPrescription, val rows: List<WorkoutSet>, val done: List<WorkoutSet>) {
+internal class Lift(
+    val exercise: Exercise, val position: Int, val plan: WorkoutPrescription, val rows: List<WorkoutSet>, val done: List<WorkoutSet>,
+    /** The weight from [ownWeight], and how many normal workouts of this lift the app knew when it made the plan, at most 7. */
+    val own: Float, val known: Int
+) {
     /** Null when the app names no weight and the client has to know it. */
     val suggested: Float? get() = rows.maxOf { it.weight }.takeIf { it > 0f }
     val targetReps: Int get() = plan.workingSets.maxOf { it.targetRepsMax }
@@ -159,8 +181,7 @@ internal fun simulate(table: Table, client: Client, seed: Int, equipment: List<S
     if (!client.isNew) {
         pool.filter { it.id in table.doneDaysAgo }.forEach { exercise ->
             val own = ownWeight(exercise, offset)
-            // Five earlier sessions, the last two at the weight of today: a pattern, and no plateau yet.
-            listOf(0f, 0f, 5f, 5f, 10f).forEachIndexed { i, less ->
+            client.easier.forEachIndexed { i, less ->
                 val sets = client.before.map { share ->
                     // Easier was less weight, or more help.
                     val w = if (own == 0f) 0f else if (harder(exercise) > 0) (own - less) * share else (own + less) * (2 - share)
@@ -194,8 +215,12 @@ internal fun simulate(table: Table, client: Client, seed: Int, equipment: List<S
             val own = ownWeight(exercise, offset)
             // No weight from the app: the client enters the own one.
             val filled = if (rows.all { it.weight == 0f }) rows.map { it.copy(weight = own) } else rows
-            val done = if (positions[i] < FullBody.MAIN_LIFTS) client.lift(filled, own, harder(exercise)) else filled
-            Lift(exercise, positions[i], plan, rows, done.map { it.copy(completed = true) })
+            val target = Progression.workingWeight(exercise, filled.map { it.copy(completed = true) })
+            val tried = workouts.done.flatMap { it.exercises }.filter { it.exercise.id == exercise.id }.count { earlier ->
+                Progression.workingWeight(exercise, earlier.sets)?.let { target != null && gain(exercise, target, it) >= 0f } == true
+            }
+            val done = if (positions[i] < FullBody.MAIN_LIFTS) client.effort.lift(filled, own, harder(exercise), tried) else filled
+            Lift(exercise, positions[i], plan, rows, done.map { it.copy(completed = true) }, own, histories.getValue(exercise.id).normal.size)
         }
         // WorkoutViewModel.updateAfterCompletion
         val id = "w$n"

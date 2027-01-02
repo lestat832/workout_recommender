@@ -43,6 +43,20 @@ class TrainingMeasurementsTest {
             "main lifts without a weight to go by ${runs.flatten().flatMap { it.main }.let { all -> "${all.count { it.suggested == null && it.done.any { s -> s.weight > 0f } }} of ${all.size}" }}"
     }
 
+    /** For each client and lift, over all seeds: what it started and ended with, steps up, and the longest run of plans without one. */
+    @Test fun `pace - every lift of every client`() {
+        for (table in Tables.every) for (client in Clients.all) {
+            val runs = runs(table, client)
+            println("\n== PACE ${table.name} | ${client.name} | recovery workouts ${runs.map { r -> r.count { it.state.isDeloadWeek } }.mean()}")
+            runs.flatMap { run -> normalMain(run).filter { it.suggested != null }.groupBy { it.exercise.id }.values }.groupBy { it[0].exercise.name }.toSortedMap().forEach { (name, lifts) ->
+                val steps = lifts.map { l -> l.zipWithNext { a, b -> gain(a.exercise, a.suggested!!, b.suggested!!) } }
+                val waits = steps.map { s -> s.joinToString("") { if (it > 0f) "|" else "." }.split("|").maxOf { it.length } }
+                println("$name\t${lifts.map { it.size }.mean()} times\t${lifts.map { it.first().suggested!! }.mean()} -> ${lifts.map { it.last().suggested!! }.mean()} lb" +
+                    "\tsteps ${steps.map { s -> s.count { it > 0f } }.mean()}\tmost ${steps.maxOf { it.sum() }} lb\tlongest wait ${waits.max()}")
+            }
+        }
+    }
+
     @Test fun `C2 - one lift repeated, session by session`() {
         println("\n== C2: the same three lifts every session, seed 0. Weight x rep target, R is recovery")
         val three = Table("three lifts", Tables.synthetic.all, Tables.synthetic.active, Tables.synthetic.doneDaysAgo)

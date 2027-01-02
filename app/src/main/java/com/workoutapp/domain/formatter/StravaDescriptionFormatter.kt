@@ -4,7 +4,7 @@ import com.workoutapp.domain.model.MuscleGroup
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutExercise
 import com.workoutapp.domain.model.WorkoutFormat
-import com.workoutapp.domain.model.WorkoutType
+import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.RepPrescriber
 import com.workoutapp.domain.usecase.formatLoad
 import kotlin.math.roundToInt
@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
  *
  * Example output:
  * ```
- * 💪 PUSH Workout
+ * 💪 Push and legs workout
  *
  * Chest:
  * • Barbell Bench Press: 3×10 @ 135 lbs
@@ -51,11 +51,12 @@ object StravaDescriptionFormatter {
     ): String {
         return buildString {
             // Header with emoji
-            appendLine(formatHeader(workout.type))
+            appendLine(formatHeader(workout))
             appendLine()
 
-            // Group exercises by muscle groups
-            val exercisesByMuscle = groupExercisesByMuscleGroup(workout.exercises)
+            // Group what was done by muscle groups
+            val rows = FullBody.doneRows(workout)
+            val exercisesByMuscle = groupExercisesByMuscleGroup(rows)
 
             // Format each muscle group section
             exercisesByMuscle.forEach { (muscleGroup, exercises) ->
@@ -67,7 +68,7 @@ object StravaDescriptionFormatter {
             }
 
             // Total volume
-            val totalVolume = calculateTotalVolume(workout.exercises)
+            val totalVolume = calculateTotalVolume(rows)
             appendLine("Total Volume: ${formatVolume(totalVolume)}")
 
             // Duration (if available)
@@ -112,14 +113,10 @@ object StravaDescriptionFormatter {
     }
 
     /**
-     * Format the workout header with emoji
+     * Format the workout header with emoji, the same text as the activity's name
      */
-    private fun formatHeader(workoutType: WorkoutType): String {
-        return when (workoutType) {
-            WorkoutType.PUSH -> "💪 PUSH Workout"
-            WorkoutType.PULL -> "🔥 PULL Workout"
-        }
-    }
+    private fun formatHeader(workout: Workout): String =
+        "💪 ${FullBody.title(FullBody.done(workout))} workout"
 
     /**
      * Group exercises by their primary muscle group
@@ -153,17 +150,17 @@ object StravaDescriptionFormatter {
             // All sets are the same: 3×10 @ 135 lbs
             val (reps, weight) = setGroups.keys.first()
             val setCount = completedSets.size
-            "• ${exercise.name}: ${setCount}×${reps} @ ${formatLoad(weight)} lbs"
+            "• ${exercise.name}: ${setCount}×${withLoad(reps, weight)}"
         } else {
             // Sets vary: show each set
             val setsString = completedSets
-                .mapIndexed { index, set ->
-                    "${set.reps} @ ${formatLoad(set.weight)} lbs"
-                }
-                .joinToString(", ")
+                .joinToString(", ") { withLoad(it.reps, it.weight) }
             "• ${exercise.name}: $setsString"
         }
     }
+
+    /** Without a weight only the reps, as for sit ups. */
+    private fun withLoad(reps: Int, weight: Float): String = if (weight > 0f) "$reps @ ${formatLoad(weight)} lbs" else "$reps"
 
     /**
      * Calculate total volume (sets × reps × weight) across all exercises

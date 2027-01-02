@@ -7,21 +7,21 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.workoutapp.domain.model.*
 import com.workoutapp.domain.model.Set as WorkoutSet
-import com.workoutapp.domain.repository.ExerciseRepository
 import com.workoutapp.domain.repository.GymRepository
 import com.workoutapp.domain.repository.WorkoutRepository
 import android.util.Log
 import com.workoutapp.domain.usecase.BlockPeriodization
 import com.workoutapp.domain.usecase.DeleteWorkoutUseCase
 import com.workoutapp.domain.usecase.FatigueAwareness
+import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.GenerateWorkoutUseCase
+import com.workoutapp.domain.usecase.LiftSlot
 import com.workoutapp.domain.usecase.ProfileComputerUseCase
 import com.workoutapp.domain.usecase.RestTimer
 import com.workoutapp.domain.usecase.SetFlow
 import com.workoutapp.domain.usecase.SetPrefiller
 import com.workoutapp.data.sync.StravaSyncManager
 import com.workoutapp.domain.usecase.StrengthSetPrescriber
-import com.workoutapp.domain.usecase.toWorkoutPrescription
 import java.util.concurrent.TimeUnit
 import com.workoutapp.domain.repository.TrainingProfileRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -46,7 +46,6 @@ class WorkoutViewModel @Inject constructor(
     application: Application,
     savedStateHandle: SavedStateHandle,
     private val workoutRepository: WorkoutRepository,
-    private val exerciseRepository: ExerciseRepository,
     private val generateWorkoutUseCase: GenerateWorkoutUseCase,
     private val profileComputerUseCase: ProfileComputerUseCase,
     private val profileRepository: TrainingProfileRepository,
@@ -57,13 +56,6 @@ class WorkoutViewModel @Inject constructor(
 ) : AndroidViewModel(application) {
 
     private val gymId: Long? = savedStateHandle["gymId"]
-
-    // Optional skip-button override. Null for the normal flow; populated when
-    // the user taps "Skip" on the NextWorkoutCard and nav passes ?type=PUSH/PULL.
-    private val typeOverride: WorkoutType? =
-        savedStateHandle.get<String>("type")
-            ?.takeIf { it.isNotBlank() }
-            ?.let { runCatching { WorkoutType.valueOf(it) }.getOrNull() }
 
     private val _uiState = MutableStateFlow(WorkoutUiState())
     val uiState: StateFlow<WorkoutUiState> = _uiState.asStateFlow()
@@ -137,25 +129,22 @@ class WorkoutViewModel @Inject constructor(
                 }
 
                 storedWorkoutId = null
-                val generated = generateWorkoutUseCase(gymId, typeOverride)
+                val generated = generateWorkoutUseCase(gymId)
                 blockState = generated.blockState
-                if (generated.exercises.isEmpty()) {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = "No exercises available. Please select more exercises."
-                    )
+                if (!FullBody.isComplete(generated.exercises) || !FullBody.hasCore(generated.exercises)) {
+                    _uiState.value = _uiState.value.copy(isLoading = false, error = INCOMPLETE_MESSAGE)
                     return@launch
                 }
 
                 val workoutId = UUID.randomUUID().toString()
-                val workoutType = generated.type
 
                 val calendar = Calendar.getInstance().apply { time = effectiveNow() }
 
                 val workout = Workout(
                     id = workoutId,
                     date = calendar.time,
-                    type = workoutType,
+                    // Nothing reads this for strength any more: titles come from the exercises. The column can't be empty.
+                    type = WorkoutType.PULL,
                     status = WorkoutStatus.IN_PROGRESS,
                     gymId = gymId,
                     exercises = generated.exercises.map { exercise ->
@@ -241,7 +230,7 @@ class WorkoutViewModel @Inject constructor(
             blockStartDate = start,
             blockNumber = number,
             lastWorkoutDate = workoutRepository.getLastCompletedWorkoutByGym(id)?.date,
-            plateauedExerciseCount = profiles.count { it.plateauFlag },
+            plateauedExerciseCount = FullBody.stuckLifts(workout.exercises.map { it.exercise }, profiles.filter { it.plateauFlag }.map { it.exerciseId }),
             now = workout.date
         )
     }
@@ -359,32 +348,22 @@ class WorkoutViewModel @Inject constructor(
         viewModelScope.launch {
             val workout = currentWorkout ?: return@launch
             val currentExercise = _uiState.value.exercises.find { it.id == exerciseId } ?: return@launch
-            val currentMuscleGroups = currentExercise.exercise.muscleGroups
-
-            // Category pool: push/pull taxonomy (parity with GenerateWorkoutUseCase).
-            // Prevents cross-side leaks regardless of muscle-group tagging.
-            val categories = when (workout.type) {
-                WorkoutType.PUSH -> listOf(ExerciseCategory.STRENGTH_PUSH)
-                WorkoutType.PULL -> listOf(ExerciseCategory.STRENGTH_PULL, ExerciseCategory.STRENGTH_LEGS)
+            val (options, recentExerciseIds) = try {
+                val gym = workout.gymId?.let { gymRepository.getGymById(it) } ?: gymRepository.getDefaultGym()
+                FullBody.swapOptions(currentExercise.exercise, generateWorkoutUseCase.pool(gym)) to workoutRepository.getExerciseIdsFromLastWeek()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("FortisLupus", "Could not swap the exercise", e)
+                _uiState.value = _uiState.value.copy(message = SWAP_FAILED_MESSAGE)
+                return@launch
             }
-            val categoryPool = exerciseRepository.getUserActiveExercisesByCategories(categories)
-
-            // Equipment filter: only exercises performable at the current gym.
-            val gym = workout.gymId?.let { gymRepository.getGymById(it) } ?: gymRepository.getDefaultGym()
-            val equipmentCompatible = categoryPool.filter { exercise ->
-                gym?.let { g -> EquipmentType.canPerformExercise(exercise.equipment, g.equipmentList) } ?: true
-            }
-
-            // Similarity: share >=1 muscle group with swapped exercise, and not already in workout.
-            val currentExerciseIds = _uiState.value.exercises.map { it.exercise.id }
-            val similar = equipmentCompatible.filter { exercise ->
-                exercise.id !in currentExerciseIds &&
-                    exercise.muscleGroups.any { it in currentMuscleGroups }
-            }
+            // Read only now: another swap may have picked one of these while the candidates were loading.
+            val taken = getCurrentExerciseIds()
+            val similar = options.filter { it.id !in taken }
 
             // Softened cooldown: prefer non-recent, fall back to full similar pool when
             // too few candidates. Keeps variety without forcing a hard 7-day wall.
-            val recentExerciseIds = workoutRepository.getExerciseIdsFromLastWeek()
             val preferred = similar.filter { it.id !in recentExerciseIds }
             val poolBeforeMemory = if (preferred.size >= 5) preferred else similar
 
@@ -393,13 +372,11 @@ class WorkoutViewModel @Inject constructor(
             // full pool when memory would empty it — better to repeat than return nothing.
             val memory = shuffleMemory.getOrPut(exerciseId) { ArrayDeque() }
             val poolAfterMemory = poolBeforeMemory.filterNot { it.id in memory }
-            // Another swap may have picked one of these while the candidates were loading.
-            val taken = getCurrentExerciseIds()
-            val pool = poolAfterMemory.ifEmpty { poolBeforeMemory }.filter { it.id !in taken }
+            val pool = poolAfterMemory.ifEmpty { poolBeforeMemory }
 
             if (com.workoutapp.BuildConfig.DEBUG) {
                 android.util.Log.d("FortisLupus",
-                    "shuffle-strength gym=${gym?.name} similar=${similar.size} " +
+                    "shuffle-strength gym=${workout.gymId} similar=${similar.size} " +
                         "afterCooldown=${preferred.size} poolBeforeMemory=${poolBeforeMemory.size} " +
                         "poolAfterMemory=${poolAfterMemory.size}")
             }
@@ -410,23 +387,25 @@ class WorkoutViewModel @Inject constructor(
             // A second tap that lands after another swap is dropped: it was meant for the old exercise.
             if (slot.exercise.id != currentExercise.exercise.id) return@launch
             if (SetFlow.gainedFinishedSet(before = currentExercise.sets, now = slot.sets)) return@launch
-            if (pool.isNotEmpty()) {
-                val picked = pool.random()
-                memory.addLast(picked.id)
-                while (memory.size > SHUFFLE_MEMORY_WINDOW) memory.removeFirst()
-                _uiState.value = _uiState.value.swapped(exerciseId, picked)
-                // Only this slot gets a new plan. The others keep theirs, whose rows may have been
-                // removed along with a set.
-                fillFromPlan(exerciseId, picked.id)
+            if (pool.isEmpty()) {
+                _uiState.value = _uiState.value.copy(message = NOTHING_TO_SWAP_MESSAGE)
+                return@launch
             }
+            val picked = pool.random()
+            memory.addLast(picked.id)
+            while (memory.size > SHUFFLE_MEMORY_WINDOW) memory.removeFirst()
+            _uiState.value = _uiState.value.swapped(exerciseId, picked)
+            // Only this slot gets a new plan. The others keep theirs, whose rows may have been
+            // removed along with a set.
+            fillFromPlan(exerciseId, picked.id)
         }
     }
-    
+
     /**
-     * Regenerate all exercises in the current workout. Reuses GenerateWorkoutUseCase
-     * so every constraint (push/pull side, equipment, category, cooldown) matches
-     * what the initial generator would produce. Keeps the same workout id/type/date
-     * so in-progress restore, history, and block-periodization state are unaffected.
+     * Replaces the press, the pull and the leg exercise with new ones. Core and anything added by hand
+     * stay as they are. Reuses GenerateWorkoutUseCase, so the new ones are picked
+     * the way a new workout picks them. Keeps the same workout id/type/date so in-progress restore,
+     * history, and block-periodization state are unaffected.
      * Building it takes a moment, and what the user finishes in that time wins over the shuffle.
      */
     fun shuffleAllExercises() {
@@ -434,7 +413,7 @@ class WorkoutViewModel @Inject constructor(
         viewModelScope.launch {
             val workout = currentWorkout ?: return@launch
             val generated = try {
-                generateWorkoutUseCase(gymId = workout.gymId, typeOverride = workout.type)
+                generateWorkoutUseCase(gymId = workout.gymId, avoid = confirmed.map { it.exercise.id }.toSet())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -442,9 +421,12 @@ class WorkoutViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(message = SHUFFLE_FAILED_MESSAGE)
                 return@launch
             }
-            if (generated.exercises.isEmpty()) return@launch
+            if (!FullBody.isComplete(generated.exercises)) {
+                _uiState.value = _uiState.value.copy(message = SHUFFLE_FAILED_MESSAGE)
+                return@launch
+            }
 
-            val newWorkoutExercises = generated.exercises.map { exercise ->
+            val newWorkoutExercises = generated.exercises.filter { FullBody.slotOf(it) != LiftSlot.CORE }.map { exercise ->
                 WorkoutExercise(
                     id = UUID.randomUUID().toString(),
                     workoutId = workout.id,
@@ -458,16 +440,10 @@ class WorkoutViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(message = SHUFFLE_CANCELLED_MESSAGE)
                 return@launch
             }
-            currentWorkout = workout.copy(exercises = exercises)
-            _uiState.value = _uiState.value.copy(
-                exercises = exercises,
-                prescriptions = prescriptions,
-                activeExerciseId = null,
-                rest = null,
-                edited = false,
-                restored = false,
-                fixing = null
-            )
+            // Nothing suspends from the check above to here, so the kept rows are the ones on screen.
+            val shuffled = _uiState.value.shuffledWith(exercises, prescriptions)
+            _uiState.value = shuffled
+            currentWorkout = workout.copy(exercises = shuffled.exercises)
             autosaveProgress()
         }
     }
@@ -519,11 +495,7 @@ class WorkoutViewModel @Inject constructor(
         emptyMap()
     }
 
-    /**
-     * For each exercise in the freshly generated workout, try the profile-aware
-     * prescriber first (per-set weights based on loading pattern). Falls back to
-     * the legacy history-based prescriber for exercises without a profile.
-     */
+    /** Loads what [StrengthSetPrescriber.plan] needs and plans every exercise, by its place in this workout. */
     private suspend fun buildPrescriptions(
         exercises: List<WorkoutExercise>
     ): Map<String, WorkoutPrescription> {
@@ -534,8 +506,8 @@ class WorkoutViewModel @Inject constructor(
         val profiles = profileRepository.getExerciseProfiles(exerciseIds)
             .associateBy { it.exerciseId }
 
-        // Fallback: load history for exercises without profiles
-        val needsHistory = exercises.filter { profiles[it.exercise.id]?.strengthSessionCount ?: 0 < 2 }
+        // Fallback: load history for exercises without profiles. Back raises and sit ups have a fixed plan.
+        val needsHistory = exercises.filter { it.exercise.id !in FullBody.CORE_IDS && StrengthSetPrescriber.needsHistory(profiles[it.exercise.id]) }
         val fullCandidates = if (needsHistory.isNotEmpty()) {
             val completed = workoutRepository
                 .getWorkoutsByStatus(WorkoutStatus.COMPLETED)
@@ -546,37 +518,17 @@ class WorkoutViewModel @Inject constructor(
             }
         } else emptyList()
 
+        val positions = FullBody.positions(exercises.map { it.exercise })
         return exercises.mapIndexed { index, workoutExercise ->
-            val profile = profiles[workoutExercise.exercise.id]
-
-            val prescription = if (profile != null && profile.strengthSessionCount >= 2) {
-                // Profile-aware: per-set prescriptions with loading pattern
-                StrengthSetPrescriber.prescribeFromProfile(
-                    positionInWorkout = index,
-                    profile = profile,
-                    equipment = workoutExercise.exercise.equipment,
-                    weekInBlock = blockState?.weekInBlock ?: 1,
-                    isDeloadWeek = blockState?.isDeloadWeek ?: false
-                )
-            } else {
-                // Fallback: legacy history-based
-                val targetId = workoutExercise.exercise.id
-                val history = fullCandidates
-                    .mapNotNull { w -> w.exercises.firstOrNull { it.exercise.id == targetId } }
-                    .take(2)
-                val legacy = StrengthSetPrescriber.prescribe(
-                    positionInWorkout = index,
-                    history = history,
-                    equipment = workoutExercise.exercise.equipment,
-                    progressionRate = profiles[workoutExercise.exercise.id]?.progressionRateLbPerMonth,
-                    weekInBlock = blockState?.weekInBlock ?: 1,
-                    isDeloadWeek = blockState?.isDeloadWeek ?: false
-                )
-                // Wrap legacy prescription into WorkoutPrescription
-                legacy.toWorkoutPrescription()
-            }
-
-            workoutExercise.id to prescription
+            val exercise = workoutExercise.exercise
+            workoutExercise.id to StrengthSetPrescriber.plan(
+                exercise = exercise,
+                position = positions[index],
+                profile = profiles[exercise.id],
+                history = fullCandidates.mapNotNull { w -> w.exercises.firstOrNull { it.exercise.id == exercise.id } }.take(2),
+                weekInBlock = blockState?.weekInBlock ?: 1,
+                isDeloadWeek = blockState?.isDeloadWeek ?: false
+            )
         }.toMap()
     }
 
@@ -713,13 +665,14 @@ class WorkoutViewModel @Inject constructor(
     private suspend fun computeFatigueWarning(exercises: List<WorkoutExercise>): String? {
         if (exercises.isEmpty()) return null
         val now = effectiveNow()
-        val since = Date(now.time - TimeUnit.HOURS.toMillis(FatigueAwareness.OVERLAP_WINDOW_HOURS))
+        val since = Date(now.time - TimeUnit.HOURS.toMillis(FatigueAwareness.STRENGTH_OVERLAP_WINDOW_HOURS))
         val recent = workoutRepository.getCompletedWorkoutSummariesSince(since)
         val plannedMuscles = exercises.flatMap { it.exercise.muscleGroups }.toSet()
         val warning = FatigueAwareness.checkMuscleOverlap(
             plannedMuscleGroups = plannedMuscles,
             recentWorkouts = recent,
-            now = now
+            now = now,
+            windowHours = FatigueAwareness.STRENGTH_OVERLAP_WINDOW_HOURS
         )
         if (warning != null) {
             Log.d("FortisLupus", "Fatigue overlap (strength): $warning")
@@ -936,11 +889,34 @@ fun labelsFor(stored: List<WorkoutExercise>, plans: Map<String, WorkoutPrescript
     return plans.mapValues { (id, plan) -> if ((rows[id] ?: 0) < plan.sets.size) plan.copy(sets = emptyList()) else plan }
 }
 
+/**
+ * New main lifts in place of the first press, pull and leg exercise. Everything else stays as it is now, with
+ * its sets and plan: core and what was added by hand. Core that was removed stays removed. While a row is kept,
+ * so is the reason for Back to ask. A correction in a kept row stays open, and its exercise with it: opening
+ * another one would drop what was typed.
+ */
+fun WorkoutUiState.shuffledWith(fresh: List<WorkoutExercise>, plans: Map<String, WorkoutPrescription>): WorkoutUiState {
+    val positions = FullBody.positions(exercises.map { it.exercise })
+    val kept = exercises.filterIndexed { i, _ -> positions[i] >= FullBody.MAIN_LIFTS }
+    val fix = fixing?.takeIf { f -> kept.any { it.id == f.exerciseId } }
+    val new = fresh.filter { ex -> FullBody.slotOf(ex.exercise) != LiftSlot.CORE && kept.none { it.exercise.id == ex.exercise.id } }
+    return copy(
+        exercises = new + kept,
+        prescriptions = plans + prescriptions.filterKeys { id -> kept.any { it.id == id } },
+        activeExerciseId = fix?.exerciseId, rest = null, fixing = fix,
+        edited = edited && kept.isNotEmpty(), restored = restored && kept.isNotEmpty()
+    )
+}
+
 private val emptyRow = listOf(WorkoutSet(reps = 0, weight = 0f))
 
+private const val INCOMPLETE_MESSAGE =
+    "Couldn't put a full body workout together for this gym. If the app was just installed, wait a minute and try again."
 private const val SAVE_FAILED_MESSAGE = "Couldn't save your workout. Try again."
 private const val SHUFFLE_CANCELLED_MESSAGE = "Shuffle cancelled because the workout changed."
 private const val SHUFFLE_FAILED_MESSAGE = "Couldn't shuffle the workout. Try again."
+private const val SWAP_FAILED_MESSAGE = "Couldn't swap the exercise. Try again."
+private const val NOTHING_TO_SWAP_MESSAGE = "No other exercise to swap to."
 private const val DISCARD_FAILED_MESSAGE = "Couldn't discard your workout. Try again."
 
 // Number of most-recent completed workouts to scan when building the

@@ -2,6 +2,7 @@ package com.workoutapp.presentation.viewmodel
 
 import com.workoutapp.domain.model.*
 import com.workoutapp.domain.model.Set as WorkoutSet
+import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.RestTimer
 import org.junit.Assert.*
 import org.junit.Test
@@ -152,5 +153,65 @@ class WorkoutUiStateTest {
         assertEquals(SetType.WARMUP, state.typeOf("same", 0))
         assertEquals(SetType.WARMUP, state.typeOf("more", 0))
         assertEquals(SetType.WORKING, state.typeOf("more", 2))
+    }
+
+    private fun core(vararg completed: Boolean) = ex("core", *completed).let { it.copy(exercise = it.exercise.copy(id = FullBody.BACK_RAISES)) }
+    private val fresh = listOf(ex("new press", false), ex("new pull", false), ex("new legs", false),
+        ex("generated core", false).let { it.copy(exercise = it.exercise.copy(id = FullBody.SIT_UPS)) })
+
+    @Test fun `shuffle all keeps the core rows as they are now`() {
+        val before = WorkoutUiState(exercises = listOf(ex("old press", false), core(false, false)))
+        // Typed while the new exercises were being picked.
+        val typed = before.type("core", 0, 20, 0f)
+        val shuffled = typed.shuffledWith(fresh, emptyMap())
+        assertEquals(fresh.take(3) + typed.exercises[1], shuffled.exercises)
+        assertTrue("Back must still ask", shuffled.hasLoggedSets)
+    }
+
+    @Test fun `core that was removed stays removed, and then nothing is left to lose`() {
+        val shuffled = WorkoutUiState(exercises = listOf(ex("old press", false)), edited = true).shuffledWith(fresh, emptyMap())
+        assertEquals(fresh.take(3), shuffled.exercises)
+        assertFalse(shuffled.hasLoggedSets)
+    }
+
+    @Test fun `shuffle all keeps a finished core set and its plan, and replaces the plans of the main lifts`() {
+        val done = core(true, false)
+        val plan = warmUpFirst.copy(rationale = "core")
+        val newPlan = warmUpFirst.copy(rationale = "new press")
+        val before = WorkoutUiState(
+            exercises = listOf(ex("old press", false), done),
+            prescriptions = mapOf("old press" to warmUpFirst.copy(rationale = "old press"), "core" to plan)
+        )
+        val shuffled = before.shuffledWith(fresh, mapOf("new press" to newPlan))
+        assertEquals(done, shuffled.exercises.last())
+        assertEquals(mapOf("new press" to newPlan, "core" to plan), shuffled.prescriptions)
+        assertEquals("the new press comes first", "new press", shuffled.activeExercise?.id)
+    }
+
+    @Test fun `shuffle all replaces one exercise per main lift and keeps what was added`() {
+        val raise = ex("raise", true).let { it.copy(exercise = it.exercise.copy(muscleGroups = listOf(MuscleGroup.SHOULDER))) }
+        val secondPress = ex("second press", true)
+        val before = WorkoutUiState(exercises = listOf(ex("old press", false), core(false), raise, secondPress))
+        assertEquals(fresh.take(3) + before.exercises.drop(1), before.shuffledWith(fresh, emptyMap()).exercises)
+    }
+
+    @Test fun `a shuffle does not bring an exercise twice`() {
+        val added = ex("added", true).let { it.copy(exercise = it.exercise.copy(id = "new pull")) }
+        val before = WorkoutUiState(exercises = listOf(ex("old press", false), added))
+        assertEquals(listOf("new press", "new legs", "new pull"), before.shuffledWith(fresh, emptyMap()).exercises.map { it.exercise.id })
+    }
+
+    @Test fun `a correction on a core row stays open through a shuffle`() {
+        val typed = WorkoutUiState(exercises = listOf(ex("old press", false), core(true, false))).fix("core", 0).type("core", 0, 20, 100f)
+        val shuffled = typed.shuffledWith(fresh, emptyMap())
+        assertEquals("still on screen", WorkoutSet(20, 100f, true), shuffled.shownSet)
+        assertEquals(WorkoutSet(20, 100f, true), shuffled.saveFix().set("core", 0))
+    }
+
+    @Test fun `a correction on a main lift goes with it`() {
+        val typed = WorkoutUiState(exercises = listOf(ex("old press", true), core(false))).fix("old press", 0)
+        val shuffled = typed.shuffledWith(fresh, emptyMap())
+        assertNull(shuffled.fixing)
+        assertEquals("new press", shuffled.activeExercise?.id)
     }
 }

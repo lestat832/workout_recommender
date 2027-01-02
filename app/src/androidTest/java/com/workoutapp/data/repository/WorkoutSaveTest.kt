@@ -64,4 +64,16 @@ class WorkoutSaveTest {
         assertFalse(repo.hasConditioningWorkoutOn(1, WorkoutFormat.EMOM, april))
         assertFalse(repo.hasConditioningWorkoutOn(1, WorkoutFormat.AMRAP, Date()))
     }
+
+    @Test fun onlyFinishedExercisesCountAsDoneAndOrderIsKept() = runBlocking {
+        val base = workout(WorkoutStatus.COMPLETED)
+        val rows = listOf("z", "a", "m").map { base.exercises.single().copy(id = it) }
+        repo.createWorkoutWithExercises(base.copy(exercises = rows))
+        repo.saveWorkout(base.copy(exercises = rows.reversed()))
+        assertEquals(listOf("m", "a", "z"), repo.getWorkoutById("w")!!.exercises.map { it.id })
+        assertEquals(setOf("bench"), repo.getExerciseLastPerformedDates().keys)
+        repo.saveWorkout(base.copy(exercises = rows.map { it.copy(sets = listOf(WorkoutSet(8, 50f, false))) }))
+        assertEquals(emptySet<String>(), repo.getExerciseLastPerformedDates().keys)
+        assertEquals(emptyList<String>(), repo.getExerciseIdsFromLastWeek())
+    }
 }

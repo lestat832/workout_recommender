@@ -1,6 +1,7 @@
 package com.workoutapp.domain.usecase
 
 import android.util.Log
+import com.workoutapp.domain.model.Exercise
 import com.workoutapp.domain.model.ExerciseProfile
 import com.workoutapp.domain.model.LoadingPattern
 import com.workoutapp.domain.model.SetPrescription
@@ -13,18 +14,16 @@ private const val TAG = "FortisLupus"
 
 /**
  * Stateless set/rep/weight prescriber for LMU strength workouts. Given an
- * exercise's position in the generated workout and the user's recent
+ * exercise's position from [FullBody.positions] and the user's recent
  * completed history for that same exercise id, returns a [StrengthPrescription]
  * describing the target sets, rep range, and (if history supports it)
  * recommended working weight with a progression rationale.
  *
  * Prescription logic from a 10x-trainer lens:
  *
- *  1. **Position-based default set scheme.** First exercise in the workout
- *     is the anchor compound lift (heavier, lower reps). Second is
- *     hypertrophy focus (moderate reps). Third+ is accessory volume work
- *     (higher reps). Matches the conventional heavy-first programming of
- *     most strength templates.
+ *  1. **Position-based default set scheme.** The press is heaviest, with
+ *     lower reps. The pull and the leg exercise get moderate reps. Anything
+ *     added by hand is accessory work with higher reps and one set fewer.
  *
  *  2. **History-based weight progression.** If the user has at least two
  *     completed sessions of this exact exercise and cleared the top of the
@@ -42,6 +41,27 @@ private const val TAG = "FortisLupus"
  * Android/data-layer dependencies.
  */
 object StrengthSetPrescriber {
+
+    /**
+     * The plan for one exercise. Back raises and sit ups are the same every time. Everything else follows its
+     * profile, or its last sessions when the profile knows too little ([needsHistory]).
+     */
+    fun plan(
+        exercise: Exercise,
+        position: Int,
+        profile: ExerciseProfile?,
+        history: List<WorkoutExercise>,
+        weekInBlock: Int,
+        isDeloadWeek: Boolean
+    ): WorkoutPrescription = FullBody.corePlan(exercise.id)
+        ?: if (profile != null && !needsHistory(profile)) {
+            prescribeFromProfile(position, profile, exercise.equipment, weekInBlock, isDeloadWeek)
+        } else {
+            prescribe(position, history, exercise.equipment, profile?.progressionRateLbPerMonth, weekInBlock, isDeloadWeek)
+                .toWorkoutPrescription()
+        }
+
+    fun needsHistory(profile: ExerciseProfile?): Boolean = (profile?.strengthSessionCount ?: 0) < 2
 
     /**
      * Prescribe a set scheme + optional weight for [positionInWorkout] given
@@ -185,7 +205,7 @@ object StrengthSetPrescriber {
                 loadingPattern = LoadingPattern.FLAT,
                 bodyweightOnly = profile.bodyweightOnly
             )
-            return applyBlockProgressionToWorkoutPrescription(bodyweightBase, positionInWorkout, weekInBlock, isDeloadWeek)
+            return applyBlockProgressionToWorkoutPrescription(bodyweightBase, positionInWorkout, weekInBlock, isDeloadWeek, equipment)
         }
 
         val rationale: String
@@ -283,13 +303,12 @@ object StrengthSetPrescriber {
             rationale = rationale,
             loadingPattern = profile.loadingPattern
         )
-        return applyBlockProgressionToWorkoutPrescription(baseWorkout, positionInWorkout, weekInBlock, isDeloadWeek)
+        return applyBlockProgressionToWorkoutPrescription(baseWorkout, positionInWorkout, weekInBlock, isDeloadWeek, equipment)
     }
 
     /**
      * Applies block-weekly progression on top of base prescription.
-     * Only affects positions 0 (anchor) and 1 (hypertrophy). Accessory (position 2+)
-     * uses base Phase 1 logic unchanged.
+     * Only affects the three main lifts. Anything else (position 3) keeps its base prescription.
      */
     private fun applyBlockProgression(
         base: StrengthPrescription,
@@ -298,7 +317,7 @@ object StrengthSetPrescriber {
         isDeloadWeek: Boolean,
         equipment: String
     ): StrengthPrescription {
-        if (positionInWorkout >= 2) return base
+        if (positionInWorkout >= FullBody.MAIN_LIFTS) return base
 
         if (isDeloadWeek) {
             val deloadWeight = base.recommendedWeight?.let {
@@ -340,19 +359,21 @@ object StrengthSetPrescriber {
 
     /**
      * Applies block-weekly progression to the profile-aware WorkoutPrescription.
-     * Only affects positions 0 (anchor) and 1 (hypertrophy).
+     * Only affects the three main lifts.
      *
      * Deload: drops the last working set (min 2 working sets retained) and
-     * reduces all recommended weights (working + warmup + ramp) by 20%.
+     * reduces all recommended weights (working + warmup + ramp) by 20%. Without
+     * a weight or a set to take off, the reps go down by 20% instead.
      * Week 2: bumps targetRepsMax by 1 on working sets (skip if max <= 5).
      */
     private fun applyBlockProgressionToWorkoutPrescription(
         base: WorkoutPrescription,
         positionInWorkout: Int,
         weekInBlock: Int,
-        isDeloadWeek: Boolean
+        isDeloadWeek: Boolean,
+        equipment: String
     ): WorkoutPrescription {
-        if (positionInWorkout >= 2) return base
+        if (positionInWorkout >= FullBody.MAIN_LIFTS) return base
 
         if (isDeloadWeek) {
             val workingCount = base.sets.count { it.setType == SetType.WORKING }
@@ -365,15 +386,25 @@ object StrengthSetPrescriber {
                     seen <= keepWorking
                 }
             }
+            val noWeight = base.sets.all { it.recommendedWeight == null }
+            // Two sets without weight: nothing left to take off but reps.
+            val lessReps = keepWorking == workingCount && noWeight
+            fun reps(target: Int) = if (lessReps) (target * BlockPeriodization.DELOAD_WEIGHT_PCT).toInt().coerceAtLeast(1) else target
             val deloadSets = trimmed.map { set ->
                 set.copy(
+                    targetRepsMin = reps(set.targetRepsMin),
+                    targetRepsMax = reps(set.targetRepsMax),
                     recommendedWeight = set.recommendedWeight?.let { roundToNearest5(it * BlockPeriodization.DELOAD_WEIGHT_PCT) },
                     note = null
                 )
             }
             return base.copy(
                 sets = deloadSets,
-                rationale = "Deload · 80% weight, ${keepWorking} working sets — recovery week"
+                rationale = when {
+                    lessReps -> "Deload · fewer reps, $keepWorking working sets — recovery week"
+                    noWeight -> deloadNote(null, equipment, keepWorking)
+                    else -> "Deload · 80% weight, $keepWorking working sets — recovery week"
+                }
             )
         }
 
@@ -406,9 +437,9 @@ object StrengthSetPrescriber {
     private data class Template(val sets: Int, val repsMin: Int, val repsMax: Int)
 
     private fun templateForPosition(position: Int): Template = when (position) {
-        0 -> Template(sets = 4, repsMin = 6, repsMax = 8)   // anchor compound
-        1 -> Template(sets = 3, repsMin = 8, repsMax = 10)  // hypertrophy
-        else -> Template(sets = 3, repsMin = 10, repsMax = 12) // accessory volume
+        0 -> Template(sets = 4, repsMin = 6, repsMax = 8)   // the press
+        1, 2 -> Template(sets = 4, repsMin = 8, repsMax = 10)  // pull and legs
+        else -> Template(sets = 3, repsMin = 10, repsMax = 12) // anything added by hand
     }
 
     private const val PROGRESSION_DELTA_LB = 5f

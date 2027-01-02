@@ -56,8 +56,8 @@ class ConditioningWorkoutViewModel @Inject constructor(
 
     private val gymId: Long? = savedStateHandle["gymId"]
 
-    // Optional skip-button override. Null for the normal flow; populated when
-    // the user taps "Skip" on the NextWorkoutCard and nav passes ?format=EMOM/AMRAP.
+    // The format Home showed, which its Switch button can change. Passed as
+    // ?format=EMOM/AMRAP. Null when Home had none yet.
     private val formatOverride: WorkoutFormat? =
         savedStateHandle.get<String>("format")
             ?.takeIf { it.isNotBlank() }

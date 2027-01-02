@@ -66,16 +66,6 @@ class ExerciseRepositoryImpl @Inject constructor(
         exerciseDao.reclassifyCardioByName()
     }
 
-    override suspend fun getUserActiveExercisesByType(workoutType: WorkoutType): List<Exercise> {
-        return exerciseDao.getUserActiveExercisesByType(workoutType).map { it.toDomain() }
-    }
-
-    override suspend fun getUserActiveExercisesByCategories(
-        categories: List<ExerciseCategory>
-    ): List<Exercise> {
-        return exerciseDao.getUserActiveExercisesByCategories(categories).map { it.toDomain() }
-    }
-
     private fun ExerciseEntity.toDomain(): Exercise = Exercise(
         id = id,
         name = name,

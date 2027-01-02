@@ -149,14 +149,16 @@ interface WorkoutDao {
     @Query("SELECT * FROM workouts WHERE status = :status ORDER BY date DESC")
     fun getWorkoutsByStatus(status: WorkoutStatus): Flow<List<WorkoutEntity>>
 
-    @Query("SELECT * FROM workout_exercises WHERE workoutId = :workoutId")
+    /** In the order they were saved, which is the order of the workout. */
+    @Query("SELECT * FROM workout_exercises WHERE workoutId = :workoutId ORDER BY rowid")
     suspend fun getWorkoutExercises(workoutId: String): List<WorkoutExerciseEntity>
 
+    /** Only exercises with a finished set. Sets are stored as `reps,weight,completed`. */
     @Query("""
         SELECT DISTINCT we.exerciseId
         FROM workout_exercises we
         INNER JOIN workouts w ON we.workoutId = w.id
-        WHERE w.date >= :startDate AND w.status = 'COMPLETED'
+        WHERE w.date >= :startDate AND w.status = 'COMPLETED' AND we.sets LIKE '%true%'
     """)
     suspend fun getExerciseIdsFromDate(startDate: Date): List<String>
     
@@ -178,11 +180,12 @@ interface WorkoutDao {
     @Query("SELECT * FROM workouts WHERE gymId = :gymId AND status = 'IN_PROGRESS' AND format IN ('EMOM', 'AMRAP') ORDER BY date DESC LIMIT 1")
     suspend fun getInProgressConditioningWorkout(gymId: Long): WorkoutEntity?
 
+    /** Only exercises with a finished set. Sets are stored as `reps,weight,completed`. */
     @Query("""
         SELECT we.exerciseId, MAX(w.date) as lastDate
         FROM workout_exercises we
         INNER JOIN workouts w ON we.workoutId = w.id
-        WHERE w.status = 'COMPLETED'
+        WHERE w.status = 'COMPLETED' AND we.sets LIKE '%true%'
         GROUP BY we.exerciseId
     """)
     suspend fun getExerciseLastPerformedDates(): List<ExerciseLastPerformed>

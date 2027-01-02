@@ -7,7 +7,6 @@ import com.workoutapp.domain.model.GymWorkoutStyle
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.model.WorkoutStatus
-import com.workoutapp.domain.model.WorkoutType
 import com.workoutapp.domain.repository.ExerciseRepository
 import com.workoutapp.domain.repository.GymRepository
 import com.workoutapp.domain.repository.UserPreferencesRepository
@@ -15,7 +14,6 @@ import com.workoutapp.domain.repository.WorkoutRepository
 import com.workoutapp.domain.usecase.DeleteWorkoutUseCase
 import com.workoutapp.domain.usecase.ExportWorkoutsUseCase
 import com.workoutapp.domain.usecase.GenerateConditioningWorkoutUseCase
-import com.workoutapp.domain.usecase.GenerateWorkoutUseCase
 import com.workoutapp.domain.usecase.ImportDebugDataUseCase
 import com.workoutapp.domain.usecase.ImportResult
 import com.workoutapp.domain.usecase.ImportWorkoutUseCase
@@ -38,7 +36,6 @@ class HomeViewModel @Inject constructor(
     private val exerciseRepository: ExerciseRepository,
     private val gymRepository: GymRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
-    private val generateWorkoutUseCase: GenerateWorkoutUseCase,
     private val generateConditioningWorkoutUseCase: GenerateConditioningWorkoutUseCase,
     private val importWorkoutUseCase: ImportWorkoutUseCase,
     private val importDebugDataUseCase: ImportDebugDataUseCase,
@@ -59,18 +56,15 @@ class HomeViewModel @Inject constructor(
     private val _selectedGymId = MutableStateFlow<Long?>(null)
     val selectedGymId: StateFlow<Long?> = _selectedGymId.asStateFlow()
 
-    private val _nextWorkoutType = MutableStateFlow(WorkoutType.PULL)
-    val nextWorkoutType: StateFlow<WorkoutType> = _nextWorkoutType.asStateFlow()
-
     private val _selectedGymStyle = MutableStateFlow<GymWorkoutStyle?>(null)
     val selectedGymStyle: StateFlow<GymWorkoutStyle?> = _selectedGymStyle.asStateFlow()
 
     private var recentWorkoutsJob: Job? = null
 
-    // Predicted conditioning format for the Home Gym NextWorkoutCard. Null
-    // when the selected gym is strength-only. Stable between recomputes so
-    // the card doesn't flicker — updateNextType reseeds it on gym change /
-    // workout completion, skip() flips it in place.
+    // Predicted conditioning format for the Home Gym hero. Null when the
+    // selected gym is strength-only. Stable between recomputes so the hero
+    // doesn't flicker — updatePreview reseeds it on gym change / workout
+    // completion, switchFormat() flips it in place.
     private val _nextWorkoutFormat = MutableStateFlow<WorkoutFormat?>(null)
     val nextWorkoutFormat: StateFlow<WorkoutFormat?> = _nextWorkoutFormat.asStateFlow()
 
@@ -98,7 +92,7 @@ class HomeViewModel @Inject constructor(
     /**
      * Call when the screen resumes or the debug date offset changes. The preview depends on the
      * day (a new week starts over) and on the training block, which moves on shortly after a
-     * finished workout is stored. When neither changed it is left alone so a Skip holds.
+     * finished workout is stored. When neither changed it is left alone so a switched format holds.
      */
     fun refreshForToday() {
         refreshWeek()
@@ -106,7 +100,7 @@ class HomeViewModel @Inject constructor(
         val gymId = _selectedGymId.value ?: return
         viewModelScope.launch {
             val blockMoved = _selectedGymStyle.value == GymWorkoutStyle.STRENGTH && blockStateRepository.getState(gymId) != previewedBlock
-            if (blockMoved || !isSameDay(before, effectiveNow())) updateNextType(gymId)
+            if (blockMoved || !isSameDay(before, effectiveNow())) updatePreview(gymId)
         }
     }
 
@@ -144,7 +138,7 @@ class HomeViewModel @Inject constructor(
                 else -> allGyms.firstOrNull { it.isDefault }?.id ?: allGyms.firstOrNull()?.id
             }
             _selectedGymId.value = resolvedId
-            updateNextType(resolvedId)
+            updatePreview(resolvedId)
             loadRecentWorkouts(resolvedId)
         }
     }
@@ -154,7 +148,7 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             userPreferencesRepository.setSelectedGymId(gymId)
         }
-        updateNextType(gymId)
+        updatePreview(gymId)
         loadRecentWorkouts(gymId)
     }
     
@@ -171,9 +165,9 @@ class HomeViewModel @Inject constructor(
                     orNull("Workout ${workout.id}") { workoutRepository.getWorkoutById(workout.id) } ?: workout
                 }
                 _recentWorkouts.value = detailedWorkouts
-                // Recompute next workout type whenever the completed-workouts stream
+                // Recompute the preview whenever the completed-workouts stream
                 // updates (i.e. after the user finishes a workout and comes back).
-                updateNextType(_selectedGymId.value)
+                updatePreview(_selectedGymId.value)
                 refreshWeek()
             }
         }
@@ -189,12 +183,12 @@ class HomeViewModel @Inject constructor(
         null
     }
 
-    private fun updateNextType(gymId: Long?) {
+    private fun updatePreview(gymId: Long?) {
         if (gymId == null) return
         // An older preview could otherwise finish later and put back what it read before.
         previewJob?.cancel()
         previewedAt = effectiveNow()
-        // Update the style first so HomeScreen can branch the card even before
+        // Update the style first so HomeScreen can branch the hero even before
         // the predict call resolves.
         val style = _gyms.value.firstOrNull { it.id == gymId }?.workoutStyle
         _selectedGymStyle.value = style
@@ -210,7 +204,6 @@ class HomeViewModel @Inject constructor(
         // Strength gym — clear any stale format from a prior CONDITIONING gym.
         _nextWorkoutFormat.value = null
         previewJob = viewModelScope.launch {
-            orNull("Next type") { generateWorkoutUseCase.predictNextType(gymId) }?.let { _nextWorkoutType.value = it }
             // Null state = no completed workouts yet; show synthetic Week 1 without persisting
             val persisted = blockStateRepository.getState(gymId)
             previewedBlock = persisted
@@ -244,8 +237,8 @@ class HomeViewModel @Inject constructor(
 
     /**
      * Recomputes the intensity-stacking hint using the currently previewed workout
-     * type/format for [gymId]. Must be called any time the preview changes
-     * (updateNextType, skip, gym switch, workout completion).
+     * for [gymId]. Must be called any time the preview changes
+     * (updatePreview, switchFormat).
      */
     private fun recomputeIntensityHint(gymId: Long?) {
         if (gymId == null) {
@@ -312,26 +305,15 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * Flips the previewed workout for the current gym. On strength gyms this
-     * toggles PUSH ↔ PULL; on conditioning gyms it toggles EMOM ↔ AMRAP. The
-     * flip is session-local — the next updateNextType (after gym switch or
-     * workout completion) recomputes from scratch.
+     * Flips the previewed format between EMOM and AMRAP. Only conditioning gyms
+     * have a format to switch. The flip is session-local — the next updatePreview
+     * (after gym switch or workout completion) recomputes from scratch.
      */
-    fun skip() {
-        when (_selectedGymStyle.value) {
-            GymWorkoutStyle.CONDITIONING -> {
-                _nextWorkoutFormat.value = when (_nextWorkoutFormat.value) {
-                    WorkoutFormat.AMRAP -> WorkoutFormat.EMOM
-                    else -> WorkoutFormat.AMRAP
-                }
-            }
-            GymWorkoutStyle.STRENGTH -> {
-                _nextWorkoutType.value = when (_nextWorkoutType.value) {
-                    WorkoutType.PUSH -> WorkoutType.PULL
-                    WorkoutType.PULL -> WorkoutType.PUSH
-                }
-            }
-            null -> Unit
+    fun switchFormat() {
+        if (_selectedGymStyle.value != GymWorkoutStyle.CONDITIONING) return
+        _nextWorkoutFormat.value = when (_nextWorkoutFormat.value) {
+            WorkoutFormat.AMRAP -> WorkoutFormat.EMOM
+            else -> WorkoutFormat.AMRAP
         }
         recomputeIntensityHint(_selectedGymId.value)
     }

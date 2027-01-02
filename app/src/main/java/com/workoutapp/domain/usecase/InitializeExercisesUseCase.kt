@@ -94,6 +94,9 @@ class InitializeExercisesUseCase @Inject constructor(
         private const val KEY_HOME_GYM_AMRAP_20260422_SEEDED = "home_gym_amrap_20260422_seeded"
         private const val KEY_HOME_GYM_AMRAP_20260427_SEEDED = "home_gym_amrap_20260427_seeded"
         private const val KEY_SPLIT_SQUAT_HISTORY_MOVED = "split_squat_history_moved"
+        private const val KEY_SIT_UP_READY = "sit_up_ready"
+        private const val KEY_FULL_BODY_EXERCISES_ON = "full_body_exercises_on"
+        private const val KEY_USUAL_WEIGHTS_REBUILT = "usual_weights_rebuilt"
         const val KEY_INNER_OUTER_THIGH_MERGED = "inner_outer_thigh_merged"
         const val KEY_PROFILE_REBUILD_NEEDED = "profile_rebuild_needed"
 
@@ -294,6 +297,12 @@ class InitializeExercisesUseCase @Inject constructor(
                     )
                 }
                 exerciseRepository.insertExercises(domainExercises)
+            }
+
+            // Only when missing. On an updated phone an import could add the same row at this very moment. Both
+            // write the same exercise and nothing hangs on its row, so the later one winning changes nothing.
+            safeRun(KEY_SIT_UP_READY) {
+                if (exerciseRepository.getExerciseById(FullBody.SIT_UPS) == null) exerciseRepository.insertExercises(listOf(FullBody.sitUp()))
             }
 
             safeRun(KEY_CATEGORY_BACKFILLED) {
@@ -500,6 +509,17 @@ class InitializeExercisesUseCase @Inject constructor(
                         check(workoutRepository.moveRowsToExercise(rows, SplitSquatHistory.DUMBBELL_ID)) { "dumbbell split squat is missing" }
                     }
                 }
+            }
+
+            // Exercises that came with an import were never switched on, so Add exercise did not list them.
+            safeRun(KEY_FULL_BODY_EXERCISES_ON) {
+                exerciseRepository.setUserExercises(FullBody.EXTRA_IDS.filter { exerciseRepository.getExerciseById(it) != null })
+            }
+
+            // Stored profiles were worked out in a way that kept the lighter weights of a recovery week, and they
+            // only change when an exercise is done again. Asks once for the rebuild below.
+            safeRun(KEY_USUAL_WEIGHTS_REBUILT) {
+                rebuildGuard.withLock { check(prefs.edit().putBoolean(KEY_PROFILE_REBUILD_NEEDED, true).commit()) { "could not store the flag" } }
             }
 
             // A trailing space in the Hevy name kept this apart from the leg exercise and counted it as chest.

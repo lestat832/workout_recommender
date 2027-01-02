@@ -96,8 +96,8 @@ class GenerateConditioningWorkoutUseCase @Inject constructor(
         formatOverride: WorkoutFormat? = null,
         excludedIds: Set<String> = emptySet()
     ): GeneratedConditioningWorkout {
-        // Skip-button flow: when the caller forces a format (user tapped skip
-        // on the NextWorkoutCard), use it verbatim. Otherwise pick fresh via
+        // When the caller forces a format (the one Home showed, which the user
+        // may have switched), use it verbatim. Otherwise pick fresh via
         // predictNextFormat so this path stays consistent with the preview.
         val format = formatOverride ?: predictNextFormat(gymId)
         val expectedCount = expectedStationCount(format)

@@ -24,7 +24,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.workoutapp.domain.model.GymWorkoutStyle
 import com.workoutapp.domain.model.WorkoutFormat
-import com.workoutapp.domain.model.WorkoutType
 import com.workoutapp.presentation.ui.home.HomeScreen
 import com.workoutapp.presentation.ui.onboarding.OnboardingScreen
 import com.workoutapp.presentation.ui.theme.WorkoutAppTheme
@@ -39,6 +38,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 
+// `type` is no longer read. It stays because Android finds a saved screen by its route, and an app
+// restarted inside a workout would crash without it.
 private const val WORKOUT_ROUTE = "workout/{gymId}?type={type}"
 
 @AndroidEntryPoint
@@ -117,19 +118,15 @@ fun WorkoutNavigation(
         
         composable("home") {
             HomeScreen(
-                onStartWorkout = { gymId, style, typeOverride, formatOverride ->
-                    // Skip-button overrides ride in as query args. The workout
-                    // VMs parse them off SavedStateHandle and forward to the
-                    // use case. Omitting them yields the default resolver path.
+                onStartWorkout = { gymId, style, formatOverride ->
+                    // The previewed format rides in as a query arg, which the
+                    // conditioning view model reads from its SavedStateHandle.
                     val route = when (style) {
                         GymWorkoutStyle.CONDITIONING -> {
                             val q = formatOverride?.let { "?format=${it.name}" } ?: ""
                             "conditioning_workout/$gymId$q"
                         }
-                        GymWorkoutStyle.STRENGTH -> {
-                            val q = typeOverride?.let { "?type=${it.name}" } ?: ""
-                            "workout/$gymId$q"
-                        }
+                        GymWorkoutStyle.STRENGTH -> "workout/$gymId"
                     }
                     // A double tap must not open two workouts, which would delete each other's draft.
                     navController.navigate(route) { launchSingleTop = true }

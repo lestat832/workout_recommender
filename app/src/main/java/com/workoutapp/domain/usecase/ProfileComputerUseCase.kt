@@ -8,11 +8,27 @@ import com.workoutapp.domain.model.MuscleGroupProfile
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutFormat
 import com.workoutapp.domain.model.WorkoutStatus
-import com.workoutapp.domain.model.WorkoutType
 import com.workoutapp.domain.repository.TrainingProfileRepository
 import com.workoutapp.domain.repository.WorkoutRepository
 import java.util.Calendar
 import javax.inject.Inject
+
+/**
+ * From the last three sessions, newest first. The middle one, so a recovery week with less weight does not pull
+ * later suggestions down. A new weight counts once it was lifted twice.
+ */
+internal fun usualWeight(newestFirst: List<Float>): Float? = when (newestFirst.size) {
+    0 -> null
+    1 -> newestFirst[0]
+    2 -> newestFirst[0] * 0.6f + newestFirst[1] * 0.4f
+    else -> newestFirst.take(3).sorted()[1]
+}
+
+/** The same for the number of sets. Of two sessions the larger one counts. */
+internal fun usualSetCount(newestFirst: List<Int>): Int {
+    val recent = newestFirst.take(3).sorted()
+    return (if (recent.size < 3) recent.last() else recent[1]).coerceIn(2, 6)
+}
 
 class ProfileComputerUseCase @Inject constructor(
     private val workoutRepository: WorkoutRepository,
@@ -70,6 +86,8 @@ class ProfileComputerUseCase @Inject constructor(
 
         for (workout in allWorkouts) {
             for (wex in workout.exercises) {
+                // Older builds also stored exercises nobody did. They would take the place of a real session.
+                if (wex.sets.none { it.completed }) continue
                 exerciseSessions
                     .getOrPut(wex.exercise.id) { mutableListOf() }
                     .add(ExerciseSession(workout, wex.sets))
@@ -85,7 +103,7 @@ class ProfileComputerUseCase @Inject constructor(
             // Loading pattern from last 5 STRENGTH sessions
             val loadingPattern = detectLoadingPattern(strengthSessions.take(5))
 
-            // Working weight from last 3 STRENGTH sessions (recency-weighted)
+            // Working weight from last 3 STRENGTH sessions (see usualWeight)
             val workingWeight = computeWorkingWeight(strengthSessions.take(3))
 
             // Warmup weight and ramp steps
@@ -192,12 +210,7 @@ class ProfileComputerUseCase @Inject constructor(
                 ?.weight
         }
 
-        return when (weights.size) {
-            0 -> null
-            1 -> weights[0]
-            2 -> weights[0] * 0.6f + weights[1] * 0.4f
-            else -> weights[0] * 0.5f + weights[1] * 0.3f + weights[2] * 0.2f
-        }
+        return usualWeight(weights)
     }
 
     private fun computeWarmupInfo(sessions: List<ExerciseSession>): Pair<Float?, Int> {
@@ -247,7 +260,7 @@ class ProfileComputerUseCase @Inject constructor(
             }
         }
 
-        val prefSets = workingSetCounts.average().toInt().coerceIn(2, 6)
+        val prefSets = usualSetCount(workingSetCounts)
         val prefMin = if (repRanges.isNotEmpty()) {
             repRanges.min().coerceIn(1, 20)
         } else 8
@@ -437,9 +450,7 @@ class ProfileComputerUseCase @Inject constructor(
 
         // Push/pull ratio: STRENGTH only, last 8 weeks
         val recentStrength = strengthWorkouts.filter { it.date.time >= eightWeeksAgo }
-        val pushCount = recentStrength.count { it.type == WorkoutType.PUSH }
-        val pullCount = recentStrength.count { it.type == WorkoutType.PULL }
-        val ratio = if (pullCount > 0) pushCount.toFloat() / pullCount else 1f
+        val ratio = FullBody.pushPullRatio(recentStrength)
 
         // Avg exercises per session (STRENGTH only)
         val avgExPerSession = if (strengthWorkouts.isNotEmpty()) {

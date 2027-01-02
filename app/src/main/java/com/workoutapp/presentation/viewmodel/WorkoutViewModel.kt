@@ -722,6 +722,8 @@ class WorkoutViewModel @Inject constructor(
 
     /** The workout itself is saved by now, so a step that fails is logged and the rest still run. */
     private suspend fun updateAfterCompletion(completedWorkout: Workout) {
+        // First, because the profile leaves recovery workouts out.
+        followUp("Recovery mark") { if (blockState?.isDeloadWeek == true) blockStateRepository.markRecovery(completedWorkout.id) }
         followUp("Training profile") { profileComputerUseCase.updateAfterWorkout(completedWorkout.id) }
         followUp("Strava queue") { stravaSyncManager.queueWorkout(completedWorkout.id) }
         followUp("Training block") { updateBlock(completedWorkout) }

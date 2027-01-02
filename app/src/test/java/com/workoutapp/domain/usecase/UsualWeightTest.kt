@@ -35,4 +35,15 @@ class UsualWeightTest {
         assertEquals(2, usualSetCount(listOf(0, 1, 1)))
         assertEquals(6, usualSetCount(listOf(9, 8, 8)))
     }
+
+    @Test fun `recovery workouts teach nothing, however many there were`() {
+        val recovery = listOf("r1", "r2")
+        val sessions = listOf("r2" to 80f, "a" to 100f, "r1" to 80f, "b" to 100f, "c" to 95f)
+        val learned = withoutRecovery(sessions) { it.first in recovery }
+        assertEquals(listOf("a", "b", "c"), learned.map { it.first })
+        assertEquals(100f, usualWeight(learned.map { it.second }))
+    }
+
+    @Test fun `with nothing but recovery workouts those have to do`() =
+        assertEquals(listOf("r1"), withoutRecovery(listOf("r1")) { true })
 }

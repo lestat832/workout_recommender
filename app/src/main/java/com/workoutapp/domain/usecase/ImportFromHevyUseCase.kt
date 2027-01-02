@@ -55,6 +55,12 @@ class ImportFromHevyUseCase @Inject constructor(
             prefs.edit().putBoolean(InitializeExercisesUseCase.KEY_PROFILE_REBUILD_NEEDED, true).commit()
             workoutRepository.importWorkouts(workouts, plan.newExercises.filter { it.id in used })
             try {
+                // The generator uses these, so Add exercise should list them too.
+                exerciseRepository.setUserExercises(FullBody.EXTRA_IDS.filter { it in used })
+            } catch (e: Exception) {
+                Log.e("FortisLupus", "Workouts were added, but their exercises were not switched on", e)
+            }
+            try {
                 profileComputer.recomputeFullProfile()
                 prefs.edit().putBoolean(InitializeExercisesUseCase.KEY_PROFILE_REBUILD_NEEDED, false).apply()
                 true

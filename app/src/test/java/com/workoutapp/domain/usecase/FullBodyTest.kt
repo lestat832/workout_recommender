@@ -116,6 +116,21 @@ class FullBodyTest {
         assertEquals(narrow, pick(listOf(narrow), last = emptyMap())[0])
     }
 
+    @Test fun `the one new exercise goes to the lift that has nothing else`() = repeat(100) { seed ->
+        val last = mapOf(bench.id to daysAgo(6), row.id to daysAgo(6))
+        assertEquals("no leg exercise was ever done, so the pull stays familiar", row, pick(last = last, seed = seed)[1])
+    }
+
+    @Test fun `a main lift is never swapped for an accessory`() =
+        assertEquals(emptyList<Exercise>(), FullBody.swapOptions(dips, listOf(dips, pushdown)))
+
+    @Test fun `only main lifts can be stuck`() {
+        val windmill = ex("custom_kb_windmill", ExerciseCategory.CORE, MuscleGroup.CORE)
+        val workout = listOf(bench, row, squat, windmill, sitUps, curl)
+        assertEquals(1, FullBody.stuckLifts(workout, listOf(bench.id, windmill.id, sitUps.id, curl.id)))
+        assertEquals(2, FullBody.stuckLifts(workout, listOf(bench.id, squat.id)))
+    }
+
     @Test fun `what is available`() {
         val fly = ex("custom_trx_y_fly", STRENGTH_PULL, BACK, BICEP, name = "TRX Y Fly")
         val run = ex("run", CARDIO_CONDITIONING, LEGS)

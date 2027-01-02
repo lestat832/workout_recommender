@@ -194,7 +194,7 @@ fun WorkoutScreen(
         AlertDialog(
             onDismissRequest = { showShuffleAllDialog = false },
             title = { Text("Shuffle all exercises?") },
-            text = { Text("Pick a new press, pull and leg exercise. Sets logged on those will be cleared. Core stays.") },
+            text = { Text("Pick a new press, pull and leg exercise. Sets logged on those will be cleared. Everything else stays.") },
             confirmButton = {
                 TextButton(
                     onClick = {

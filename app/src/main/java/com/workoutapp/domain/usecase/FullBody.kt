@@ -96,7 +96,8 @@ object FullBody {
         plateaued: kotlin.collections.Set<String>, avoid: kotlin.collections.Set<String>,
         now: Date = Date(), random: Random = Random.Default
     ): List<Exercise> {
-        var usedNew = false
+        // A lift that was never trained needs the one new exercise, so the others stay with what is known.
+        var usedNew = MAIN_SLOTS.any { slot -> mainLifts(slot, pool).let { all -> all.isNotEmpty() && all.none { it.id in lastPerformed } } }
         val main = MAIN_SLOTS.mapNotNull { slot ->
             val all = mainLifts(slot, pool)
             // Whether a new exercise is allowed comes first. The wishes below only choose among what is left.
@@ -142,13 +143,16 @@ object FullBody {
         }
     }
 
+    /** Main lifts that stopped getting heavier, which can bring a recovery week forward. Core and extras never count. */
+    fun stuckLifts(exercises: List<Exercise>, plateaued: Collection<String>): Int =
+        exercises.zip(positions(exercises)).count { (exercise, position) -> position < MAIN_LIFTS && exercise.id in plateaued }
+
     /** A main lift is swapped for another main lift. An accessory keeps to a shared muscle, so triceps do not become a row. */
     fun swapOptions(current: Exercise, pool: List<Exercise>): List<Exercise> {
         val slot = slotOf(current) ?: return emptyList()
         val others = pool.filter { it.id != current.id && slotOf(it) == slot }
         if (slot == LiftSlot.CORE) return others
-        val main = mainLifts(slot, others)
-        if (main.isNotEmpty() && current in mainLifts(slot, listOf(current))) return main
+        if (current in mainLifts(slot, listOf(current))) return mainLifts(slot, others)
         return others.filter { other -> other.muscleGroups.any { it in current.muscleGroups } }
     }
 

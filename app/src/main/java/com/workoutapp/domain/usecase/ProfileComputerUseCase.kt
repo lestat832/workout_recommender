@@ -86,6 +86,8 @@ class ProfileComputerUseCase @Inject constructor(
 
         for (workout in allWorkouts) {
             for (wex in workout.exercises) {
+                // Older builds also stored exercises nobody did. They would take the place of a real session.
+                if (wex.sets.none { it.completed }) continue
                 exerciseSessions
                     .getOrPut(wex.exercise.id) { mutableListOf() }
                     .add(ExerciseSession(workout, wex.sets))

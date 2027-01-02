@@ -38,8 +38,7 @@ class GenerateWorkoutUseCase @Inject constructor(
                 blockStartDate = start,
                 blockNumber = number,
                 lastWorkoutDate = workoutRepository.getLastCompletedWorkoutByGym(id)?.date,
-                // Core is in every workout and never gets heavier, so it must not count as stuck.
-                plateauedExerciseCount = selected.count { it.id in plateaued && FullBody.slotOf(it) != LiftSlot.CORE }
+                plateauedExerciseCount = FullBody.stuckLifts(selected, plateaued)
             )
         }
         return GeneratedWorkout(selected, blockState)

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.workoutapp.domain.model.Workout
 import com.workoutapp.domain.model.WorkoutFormat
+import com.workoutapp.domain.usecase.FullBody
 import com.workoutapp.domain.usecase.formatLoad
 import com.workoutapp.presentation.ui.components.Rule
 import com.workoutapp.presentation.ui.theme.TextMuted
@@ -84,7 +85,7 @@ fun HistoryRow(workout: Workout, totalWeight: Float, onDelete: () -> Unit) {
                 ).joinToString(", ")
                 if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall, color = TextMuted)
             }
-            workout.exercises.forEach { ExerciseDetailRow(it) }
+            (if (conditioning) workout.exercises else FullBody.doneRows(workout)).forEach { ExerciseDetailRow(it) }
         }
         Rule()
     }

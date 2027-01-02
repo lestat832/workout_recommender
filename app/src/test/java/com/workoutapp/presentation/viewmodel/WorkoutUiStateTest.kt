@@ -188,6 +188,19 @@ class WorkoutUiStateTest {
         assertEquals("the new press comes first", "new press", shuffled.activeExercise?.id)
     }
 
+    @Test fun `shuffle all replaces one exercise per main lift and keeps what was added`() {
+        val raise = ex("raise", true).let { it.copy(exercise = it.exercise.copy(muscleGroups = listOf(MuscleGroup.SHOULDER))) }
+        val secondPress = ex("second press", true)
+        val before = WorkoutUiState(exercises = listOf(ex("old press", false), core(false), raise, secondPress))
+        assertEquals(fresh.take(3) + before.exercises.drop(1), before.shuffledWith(fresh, emptyMap()).exercises)
+    }
+
+    @Test fun `a shuffle does not bring an exercise twice`() {
+        val added = ex("added", true).let { it.copy(exercise = it.exercise.copy(id = "new pull")) }
+        val before = WorkoutUiState(exercises = listOf(ex("old press", false), added))
+        assertEquals(listOf("new press", "new legs", "new pull"), before.shuffledWith(fresh, emptyMap()).exercises.map { it.exercise.id })
+    }
+
     @Test fun `a correction on a core row stays open through a shuffle`() {
         val typed = WorkoutUiState(exercises = listOf(ex("old press", false), core(true, false))).fix("core", 0).type("core", 0, 20, 100f)
         val shuffled = typed.shuffledWith(fresh, emptyMap())

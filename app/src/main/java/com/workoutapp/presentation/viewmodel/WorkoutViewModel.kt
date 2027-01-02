@@ -230,7 +230,7 @@ class WorkoutViewModel @Inject constructor(
             blockStartDate = start,
             blockNumber = number,
             lastWorkoutDate = workoutRepository.getLastCompletedWorkoutByGym(id)?.date,
-            plateauedExerciseCount = profiles.count { it.plateauFlag && it.exerciseId !in FullBody.CORE_IDS },
+            plateauedExerciseCount = FullBody.stuckLifts(workout.exercises.map { it.exercise }, profiles.filter { it.plateauFlag }.map { it.exerciseId }),
             now = workout.date
         )
     }
@@ -402,8 +402,8 @@ class WorkoutViewModel @Inject constructor(
     }
 
     /**
-     * Replaces the press, the pull and the leg exercise, and anything added by hand, with new main
-     * lifts. The core rows stay as they are. Reuses GenerateWorkoutUseCase, so the new ones are picked
+     * Replaces the press, the pull and the leg exercise with new ones. Core and anything added by hand
+     * stay as they are. Reuses GenerateWorkoutUseCase, so the new ones are picked
      * the way a new workout picks them. Keeps the same workout id/type/date so in-progress restore,
      * history, and block-periodization state are unaffected.
      * Building it takes a moment, and what the user finishes in that time wins over the shuffle.
@@ -440,7 +440,7 @@ class WorkoutViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(message = SHUFFLE_CANCELLED_MESSAGE)
                 return@launch
             }
-            // Nothing suspends from the check above to here, so the core rows are the ones on screen.
+            // Nothing suspends from the check above to here, so the kept rows are the ones on screen.
             val shuffled = _uiState.value.shuffledWith(exercises, prescriptions)
             _uiState.value = shuffled
             currentWorkout = workout.copy(exercises = shuffled.exercises)
@@ -506,8 +506,8 @@ class WorkoutViewModel @Inject constructor(
         val profiles = profileRepository.getExerciseProfiles(exerciseIds)
             .associateBy { it.exerciseId }
 
-        // Fallback: load history for exercises without profiles
-        val needsHistory = exercises.filter { StrengthSetPrescriber.needsHistory(profiles[it.exercise.id]) }
+        // Fallback: load history for exercises without profiles. Back raises and sit ups have a fixed plan.
+        val needsHistory = exercises.filter { it.exercise.id !in FullBody.CORE_IDS && StrengthSetPrescriber.needsHistory(profiles[it.exercise.id]) }
         val fullCandidates = if (needsHistory.isNotEmpty()) {
             val completed = workoutRepository
                 .getWorkoutsByStatus(WorkoutStatus.COMPLETED)
@@ -890,15 +890,18 @@ fun labelsFor(stored: List<WorkoutExercise>, plans: Map<String, WorkoutPrescript
 }
 
 /**
- * New main lifts, and the core rows as they are now, with their sets and plans. Core that was removed
- * stays removed. While a core row is kept, so is the reason for Back to ask. A correction in a core
- * row stays open, and its exercise with it: opening another one would drop what was typed.
+ * New main lifts in place of the first press, pull and leg exercise. Everything else stays as it is now, with
+ * its sets and plan: core and what was added by hand. Core that was removed stays removed. While a row is kept,
+ * so is the reason for Back to ask. A correction in a kept row stays open, and its exercise with it: opening
+ * another one would drop what was typed.
  */
 fun WorkoutUiState.shuffledWith(fresh: List<WorkoutExercise>, plans: Map<String, WorkoutPrescription>): WorkoutUiState {
-    val kept = exercises.filter { FullBody.slotOf(it.exercise) == LiftSlot.CORE }
+    val positions = FullBody.positions(exercises.map { it.exercise })
+    val kept = exercises.filterIndexed { i, _ -> positions[i] >= FullBody.MAIN_LIFTS }
     val fix = fixing?.takeIf { f -> kept.any { it.id == f.exerciseId } }
+    val new = fresh.filter { ex -> FullBody.slotOf(ex.exercise) != LiftSlot.CORE && kept.none { it.exercise.id == ex.exercise.id } }
     return copy(
-        exercises = fresh.filter { FullBody.slotOf(it.exercise) != LiftSlot.CORE } + kept,
+        exercises = new + kept,
         prescriptions = plans + prescriptions.filterKeys { id -> kept.any { it.id == id } },
         activeExerciseId = fix?.exerciseId, rest = null, fixing = fix,
         edited = edited && kept.isNotEmpty(), restored = restored && kept.isNotEmpty()
